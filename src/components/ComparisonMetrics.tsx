@@ -65,8 +65,14 @@ export function ComparisonMetrics({
   const lruTotalTex = `T_{\\text{LRU}} = (${lruStats.hitCount} \\times ${config.cacheTime}) + (${lruStats.missCount} \\times ${lruStats.missPenalty}) = ${lruStats.totalAccessTime.toFixed(2)}\\text{ ns}`;
   const mruTotalTex = `T_{\\text{MRU}} = (${mruStats.hitCount} \\times ${config.cacheTime}) + (${mruStats.missCount} \\times ${mruStats.missPenalty}) = ${mruStats.totalAccessTime.toFixed(2)}\\text{ ns}`;
 
-  const lruAmatTex = `\\text{AMAT}_{\\text{LRU}} = \\frac{${lruStats.totalAccessTime.toFixed(2)}}{${lruStats.totalAccesses}} = ${lruStats.amat.toFixed(2)}\\text{ ns}`;
-  const mruAmatTex = `\\text{AMAT}_{\\text{MRU}} = \\frac{${mruStats.totalAccessTime.toFixed(2)}}{${mruStats.totalAccesses}} = ${mruStats.amat.toFixed(2)}\\text{ ns}`;
+  const lruAmatTex =
+    lruStats.totalAccesses > 0
+      ? `\\text{AMAT}_{\\text{LRU}} = \\frac{${lruStats.totalAccessTime.toFixed(2)}}{${lruStats.totalAccesses}} = ${lruStats.amat.toFixed(2)}\\text{ ns}`
+      : `\\text{AMAT}_{\\text{LRU}} = 0.00\\text{ ns}`;
+  const mruAmatTex =
+    mruStats.totalAccesses > 0
+      ? `\\text{AMAT}_{\\text{MRU}} = \\frac{${mruStats.totalAccessTime.toFixed(2)}}{${mruStats.totalAccesses}} = ${mruStats.amat.toFixed(2)}\\text{ ns}`
+      : `\\text{AMAT}_{\\text{MRU}} = 0.00\\text{ ns}`;
 
   const rows: {
     index: number;
@@ -163,9 +169,11 @@ export function ComparisonMetrics({
             <div>
               <CardTitle>Statistical Outputs</CardTitle>
               <CardDescription className="mt-1">
-                {isLivePartial
-                  ? `Cumulative metrics through step ${activeStepNumber} of ${totalSteps}`
-                  : `Complete 7-metric summary across all ${totalSteps} memory accesses`}
+                {activeStepNumber === 0
+                  ? `Initial empty cache · press Play or Step Forward to begin`
+                  : isLivePartial
+                    ? `Cumulative metrics through step ${activeStepNumber} of ${totalSteps}`
+                    : `Complete 7-metric summary across all ${totalSteps} memory accesses`}
               </CardDescription>
             </div>
 

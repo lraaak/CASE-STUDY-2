@@ -33,8 +33,9 @@ interface MemoryTransferStageProps {
 
 interface TransferPipelineProps {
   policy: ReplacementPolicy;
-  step: TraceStep;
+  step: TraceStep | null;
   prevStep: TraceStep | null;
+  firstBlock: number;
   config: SimulationConfig;
   isAnimatedMode: boolean;
   speedMultiplier: number;
@@ -71,16 +72,21 @@ function TransferPipeline({
   policy,
   step,
   prevStep,
+  firstBlock,
   config,
   isAnimatedMode,
   speedMultiplier,
 }: TransferPipelineProps) {
-  const isMiss = step.outcome === 'MISS';
-  const isHit = step.outcome === 'HIT';
+  const isIdle = step === null;
+  const isMiss = step?.outcome === 'MISS';
+  const isHit = step?.outcome === 'HIT';
   const isLoadThrough = config.readPolicy === 'load-through';
   const hasEviction = isMiss && step.evictedBlock !== null;
+  const currentBlock = step ? step.blockAccessed : firstBlock;
 
-  const stepKey = `${step.stepNumber}-${step.blockAccessed}-${config.readPolicy}-${isAnimatedMode ? 'a' : 'f'}`;
+  const stepKey = step
+    ? `${step.stepNumber}-${step.blockAccessed}-${config.readPolicy}-${isAnimatedMode ? 'a' : 'f'}`
+    : `idle-${firstBlock}-${config.readPolicy}`;
   const initialPhase: TransferPhase = isAnimatedMode && isMiss ? 'evict' : 'deliver';
 
   // Store { key, phase } together so the very first render of a new step synchronously
@@ -129,16 +135,25 @@ function TransferPipeline({
   }, [stepKey, isAnimatedMode, isHit, isLoadThrough, evictBeatMs, transferBeatMs]);
 
   const memoryPage = useMemo(
-    () => buildStableMemoryPage(step.blockAccessed),
-    [step.blockAccessed]
+    () => buildStableMemoryPage(currentBlock),
+    [currentBlock]
+  );
+
+  const emptyFrames = useMemo(
+    () => makeEmptyFrames(config.cacheBlocks),
+    [config.cacheBlocks]
   );
 
   const prevFrames = useMemo(
-    () => prevStep?.frames ?? makeEmptyFrames(config.cacheBlocks),
-    [prevStep, config.cacheBlocks]
+    () => prevStep?.frames ?? emptyFrames,
+    [prevStep, emptyFrames]
   );
 
-  const displayedFrames = isMiss && phase === 'evict' ? prevFrames : step.frames;
+  const displayedFrames = isIdle
+    ? emptyFrames
+    : isMiss && phase === 'evict'
+      ? prevFrames
+      : step.frames;
   const validCount = displayedFrames.filter((f) => f.valid).length;
 
   const busMemToCacheActive = isMiss && phase !== 'evict';
@@ -147,36 +162,40 @@ function TransferPipeline({
   const busLoadThroughBypassActive =
     isMiss && isLoadThrough && phase !== 'evict';
 
-  const stepLatency = isHit
-    ? config.cacheTime
-    : isLoadThrough
-      ? config.cacheTime + config.memoryTime
-      : 2 * config.cacheTime + config.blockSize * config.memoryTime;
+  const stepLatency = isIdle
+    ? 0
+    : isHit
+      ? config.cacheTime
+      : isLoadThrough
+        ? config.cacheTime + config.memoryTime
+        : 2 * config.cacheTime + config.blockSize * config.memoryTime;
 
-  const busKey = `${policy}-${step.stepNumber}-${config.readPolicy}`;
+  const busKey = `${policy}-${step?.stepNumber ?? 0}-${config.readPolicy}`;
   const gridColsClass =
     config.cacheBlocks <= 4
       ? 'grid-cols-1 sm:grid-cols-2'
       : 'grid-cols-2 sm:grid-cols-4';
   const needsScroll = config.cacheBlocks > 8;
 
-  const phaseLabel = !isAnimatedMode
-    ? 'Final Snapshot'
-    : isHit
-      ? 'Cache Hit · Reading from Cache'
-      : isLoadThrough
-        ? phase === 'evict'
-          ? hasEviction
-            ? `Selecting ${policy} Victim B${step.evictedBlock}…`
-            : `Locating Block ${step.blockAccessed} in RAM…`
-          : 'Simultaneous Fill (RAM → Cache) & Direct Bypass (RAM → CPU)'
-        : phase === 'evict'
-          ? hasEviction
-            ? `1/3 · Marking ${policy} Victim B${step.evictedBlock}`
-            : `1/3 · Fetching Block ${step.blockAccessed} from RAM`
-          : phase === 'transfer'
-            ? `2/3 · Sliding Block ${step.blockAccessed} → Frame F${step.targetFrameIndex}`
-            : `3/3 · Delivering Word from F${step.targetFrameIndex} → CPU`;
+  const phaseLabel = isIdle
+    ? `Cache empty · press Play or Step Forward to fetch Block ${firstBlock}`
+    : !isAnimatedMode
+      ? 'Final Snapshot'
+      : isHit
+        ? 'Cache Hit · Reading from Cache'
+        : isLoadThrough
+          ? phase === 'evict'
+            ? hasEviction
+              ? `Selecting ${policy} Victim B${step.evictedBlock}…`
+              : `Locating Block ${step.blockAccessed} in RAM…`
+            : 'Simultaneous Fill (RAM → Cache) & Direct Bypass (RAM → CPU)'
+          : phase === 'evict'
+            ? hasEviction
+              ? `1/3 · Marking ${policy} Victim B${step.evictedBlock}`
+              : `1/3 · Fetching Block ${step.blockAccessed} from RAM`
+            : phase === 'transfer'
+              ? `2/3 · Sliding Block ${step.blockAccessed} → Frame F${step.targetFrameIndex}`
+              : `3/3 · Delivering Word from F${step.targetFrameIndex} → CPU`;
 
   return (
     <LayoutGroup id={`transfer-stage-${policy}`}>
@@ -187,13 +206,19 @@ function TransferPipeline({
             <span className="text-xs font-semibold tracking-tight">
               FA + {policy}
             </span>
-            <Badge
-              variant={isHit ? 'hit' : hasEviction ? 'evict' : 'miss'}
-              className="font-mono text-[10px]"
-            >
-              Block {step.blockAccessed} · {step.outcome}
-            </Badge>
-            {hasEviction && (
+            {step ? (
+              <Badge
+                variant={isHit ? 'hit' : hasEviction ? 'evict' : 'miss'}
+                className="font-mono text-[10px]"
+              >
+                Block {step.blockAccessed} · {step.outcome}
+              </Badge>
+            ) : (
+              <Badge variant="secondary" className="font-mono text-[10px]">
+                Ready · Empty
+              </Badge>
+            )}
+            {hasEviction && step && (
               <Badge variant="miss" className="font-mono text-[10px]">
                 Evicted B{step.evictedBlock} (F{step.targetFrameIndex})
               </Badge>
@@ -204,29 +229,30 @@ function TransferPipeline({
           </div>
 
           <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
-            +{stepLatency} ns
+            {isIdle ? '0 ns' : `+${stepLatency} ns`}
           </Badge>
         </div>
 
         {/* 3-Station Hardware Stage: Main Memory ===(Bus 1)===> Cache ===(Bus 2)===> CPU */}
-        <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[184px_84px_1fr_84px_170px]">
+        <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[192px_80px_1fr_80px_172px]">
           {/* Station 1: Main Memory (Stable 4-block pages to prevent per-step row jitter) */}
           <div className="rounded-lg border bg-card p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold">
-                <HardDrive className="size-3.5 text-muted-foreground" />
-                Main Memory
+            <div className="mb-2 flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap">
+                <HardDrive className="size-3.5 shrink-0 text-muted-foreground" />
+                RAM
               </span>
-              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-[10px] text-muted-foreground tabular-nums whitespace-nowrap">
                 B{memoryPage[0]}–B{memoryPage[3]}
               </span>
             </div>
 
             <div className="space-y-1.5">
               {memoryPage.map((blockAddr) => {
-                const isRequested = blockAddr === step.blockAccessed;
+                const isRequested = !isIdle && blockAddr === currentBlock;
+                const isNextUp = isIdle && blockAddr === firstBlock;
                 const showFlyingBlockInRam =
-                  isRequested && isMiss && phase === 'evict';
+                  isRequested && isMiss && phase === 'evict' && step !== null;
 
                 return (
                   <div
@@ -237,7 +263,9 @@ function TransferPipeline({
                         ? 'border-amber-500/40 bg-amber-500/[0.06]'
                         : isRequested && isHit
                           ? 'border-emerald-500/25 bg-emerald-500/[0.03]'
-                          : 'border-border/70 bg-background/50 text-muted-foreground'
+                          : isNextUp
+                            ? 'border-border bg-secondary/40'
+                            : 'border-border/70 bg-background/50 text-muted-foreground'
                     )}
                   >
                     <span className="text-[10px] text-muted-foreground">
@@ -248,15 +276,17 @@ function TransferPipeline({
                       <motion.div
                         layoutId={`${policy}-fly-${step.stepNumber}-${blockAddr}`}
                         transition={glideTransition}
-                        className="z-30 rounded border border-amber-400/80 bg-amber-500/20 px-2 py-1 text-[11px] font-semibold text-amber-200 shadow-sm"
+                        className="z-30 rounded border border-amber-400/80 bg-amber-500/20 px-2 py-1 text-[11px] font-semibold text-amber-200 shadow-sm whitespace-nowrap"
                       >
                         Block {blockAddr}
                       </motion.div>
                     ) : (
                       <span
                         className={cn(
-                          'font-medium',
-                          isRequested ? 'text-foreground' : 'text-muted-foreground'
+                          'font-medium whitespace-nowrap',
+                          isRequested || isNextUp
+                            ? 'text-foreground'
+                            : 'text-muted-foreground'
                         )}
                       >
                         Block {blockAddr}
@@ -356,10 +386,10 @@ function TransferPipeline({
               )}
             >
               {displayedFrames.map((frame) => {
-                const isTargetFrame = frame.frameIndex === step.targetFrameIndex;
+                const isTargetFrame = step !== null && frame.frameIndex === step.targetFrameIndex;
                 const isHitFrame = isHit && isTargetFrame;
                 const isIncomingMiss =
-                  isMiss && phase !== 'evict' && isTargetFrame;
+                  isMiss && phase !== 'evict' && isTargetFrame && step !== null;
                 const isAboutToEvict =
                   hasEviction && phase === 'evict' && isTargetFrame;
 
@@ -409,7 +439,7 @@ function TransferPipeline({
                           <motion.div
                             key={`${policy}-occ-${frame.blockAddress}`}
                             layoutId={
-                              isIncomingMiss
+                              isIncomingMiss && step
                                 ? `${policy}-fly-${step.stepNumber}-${frame.blockAddress}`
                                 : undefined
                             }
@@ -462,8 +492,10 @@ function TransferPipeline({
                                   : 'text-foreground'
                             )}
                           >
-                            <div className="flex items-center justify-between text-xs font-semibold">
-                              <span>Block {frame.blockAddress}</span>
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold whitespace-nowrap">
+                              <span>
+                                {config.cacheBlocks > 4 ? `B${frame.blockAddress}` : `Block ${frame.blockAddress}`}
+                              </span>
                               <span className="text-[10px] font-medium">
                                 {isHitFrame
                                   ? 'HIT'
@@ -578,11 +610,13 @@ function TransferPipeline({
                   : 'text-muted-foreground/50'
               )}
             >
-              {isHit
-                ? `Hit (${config.cacheTime}ns)`
-                : !isLoadThrough
-                  ? 'Step 2'
-                  : 'Bypassed'}
+              {isIdle
+                ? 'Idle'
+                : isHit
+                  ? `Hit (${config.cacheTime}ns)`
+                  : !isLoadThrough
+                    ? 'Step 2'
+                    : 'Bypassed'}
             </span>
           </div>
 
@@ -604,36 +638,40 @@ function TransferPipeline({
               </span>
               <Badge
                 variant={
-                  isHit || (isLoadThrough && phase !== 'evict')
-                    ? 'hit'
-                    : !isLoadThrough && phase !== 'deliver'
-                      ? 'evict'
-                      : 'outline'
+                  isIdle
+                    ? 'secondary'
+                    : isHit || (isLoadThrough && phase !== 'evict')
+                      ? 'hit'
+                      : !isLoadThrough && phase !== 'deliver'
+                        ? 'evict'
+                        : 'outline'
                 }
                 className="font-mono text-[9px]"
               >
-                {isHit
-                  ? 'HIT'
-                  : isLoadThrough
-                    ? phase === 'evict'
-                      ? 'FETCH'
-                      : 'DIRECT'
-                    : phase === 'deliver'
-                      ? 'READY'
-                      : 'STALL'}
+                {isIdle
+                  ? 'IDLE'
+                  : isHit
+                    ? 'HIT'
+                    : isLoadThrough
+                      ? phase === 'evict'
+                        ? 'FETCH'
+                        : 'DIRECT'
+                      : phase === 'deliver'
+                        ? 'READY'
+                        : 'STALL'}
               </Badge>
             </div>
 
             <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
               <div className="flex items-center justify-between rounded border bg-background/60 px-2 py-1">
-                <span className="text-muted-foreground">Req</span>
-                <span className="font-semibold">Block {step.blockAccessed}</span>
+                <span className="text-muted-foreground">{isIdle ? 'Next' : 'Req'}</span>
+                <span className="font-semibold">Block {currentBlock}</span>
               </div>
               <div className="flex items-center justify-between rounded border bg-background/60 px-2 py-1">
                 <span className="text-muted-foreground">Words</span>
                 <span className="text-[10px] text-muted-foreground">
-                  W{step.blockAccessed * config.blockSize}–W
-                  {step.blockAccessed * config.blockSize + config.blockSize - 1}
+                  W{currentBlock * config.blockSize}–W
+                  {currentBlock * config.blockSize + config.blockSize - 1}
                 </span>
               </div>
             </div>
@@ -719,10 +757,11 @@ export function MemoryTransferStage({
   isAnimatedMode,
   speedMultiplier,
 }: MemoryTransferStageProps) {
-  const lruStep = lruResult.steps[activeStepIndex];
-  const mruStep = mruResult.steps[activeStepIndex];
+  if (lruResult.steps.length === 0 || mruResult.steps.length === 0) return null;
 
-  if (!lruStep || !mruStep) return null;
+  const lruStep = activeStepIndex >= 0 ? lruResult.steps[activeStepIndex] ?? null : null;
+  const mruStep = activeStepIndex >= 0 ? mruResult.steps[activeStepIndex] ?? null : null;
+  const firstBlock = lruResult.sequence[0] ?? 0;
 
   const lruPrev = activeStepIndex > 0 ? lruResult.steps[activeStepIndex - 1] : null;
   const mruPrev = activeStepIndex > 0 ? mruResult.steps[activeStepIndex - 1] : null;
@@ -737,8 +776,10 @@ export function MemoryTransferStage({
               {isAnimatedMode ? 'Memory Transfer Stage & Cache State' : 'Final Cache Memory Snapshot'}
             </CardTitle>
             <CardDescription className="mt-1">
-              Main Memory → Fully Associative Cache → CPU · Step {activeStepIndex + 1} of{' '}
-              {lruResult.steps.length}
+              Main Memory → Fully Associative Cache → CPU ·{' '}
+              {activeStepIndex < 0
+                ? `Step 0 of ${lruResult.steps.length} (Empty Cache)`
+                : `Step ${activeStepIndex + 1} of ${lruResult.steps.length}`}
             </CardDescription>
           </div>
 
@@ -765,6 +806,7 @@ export function MemoryTransferStage({
             policy="LRU"
             step={lruStep}
             prevStep={lruPrev}
+            firstBlock={firstBlock}
             config={config}
             isAnimatedMode={isAnimatedMode}
             speedMultiplier={speedMultiplier}
@@ -776,6 +818,7 @@ export function MemoryTransferStage({
             policy="MRU"
             step={mruStep}
             prevStep={mruPrev}
+            firstBlock={firstBlock}
             config={config}
             isAnimatedMode={isAnimatedMode}
             speedMultiplier={speedMultiplier}

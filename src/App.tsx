@@ -6,7 +6,7 @@ import { MemoryTransferStage } from '@/components/MemoryTransferStage';
 import { ComparisonMetrics } from '@/components/ComparisonMetrics';
 import { TraceLogPanel } from '@/components/TraceLogPanel';
 import { Card, CardContent } from '@/components/ui/card';
-import { simulateFullyAssociative } from '@/engine/simulator';
+import { calculateStats, simulateFullyAssociative } from '@/engine/simulator';
 import {
   generateMidRepeatSequence,
   generateRandomSequence,
@@ -47,7 +47,7 @@ export default function App() {
     generateSequentialSequence(DEFAULT_CACHE_BLOCKS).join(', ')
   );
 
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
 
@@ -108,11 +108,11 @@ export default function App() {
     if (validateCacheBlocks(num).valid) {
       if (activeTestCase === 'sequential') {
         setSequenceText(generateSequentialSequence(num).join(', '));
-        setCurrentStepIndex(0);
+        setCurrentStepIndex(-1);
         setIsPlaying(false);
       } else if (activeTestCase === 'mid-repeat') {
         setSequenceText(generateMidRepeatSequence(num).join(', '));
-        setCurrentStepIndex(0);
+        setCurrentStepIndex(-1);
         setIsPlaying(false);
       }
     }
@@ -121,7 +121,7 @@ export default function App() {
   const handleSelectPreset = (preset: 'sequential' | 'mid-repeat' | 'random') => {
     setActiveTestCase(preset);
     setIsPlaying(false);
-    setCurrentStepIndex(0);
+    setCurrentStepIndex(-1);
 
     const n = cacheBlocksValidation.valid ? parsedCacheBlocks : effectiveConfig.cacheBlocks;
     if (preset === 'sequential') {
@@ -137,7 +137,7 @@ export default function App() {
     setActiveTestCase('custom');
     setSequenceText(text);
     setIsPlaying(false);
-    setCurrentStepIndex(0);
+    setCurrentStepIndex(-1);
   };
 
   const { lruResult, mruResult } = useMemo(() => {
@@ -159,7 +159,8 @@ export default function App() {
   }, [sequenceValidation, effectiveConfig]);
 
   const totalSteps = lruResult?.steps.length ?? 0;
-  const safeStepIndex = totalSteps > 0 ? Math.min(currentStepIndex, totalSteps - 1) : 0;
+  const safeStepIndex =
+    totalSteps > 0 ? Math.max(-1, Math.min(currentStepIndex, totalSteps - 1)) : -1;
 
   // Step-aware unhurried timer so every miss transfer, eviction, and 2-step bus animation is clearly visible
   useEffect(() => {
@@ -170,19 +171,25 @@ export default function App() {
       return;
     }
 
-    const lruCur = lruResult?.steps[safeStepIndex];
-    const mruCur = mruResult?.steps[safeStepIndex];
+    const lruCur = safeStepIndex >= 0 ? lruResult?.steps[safeStepIndex] : null;
+    const mruCur = safeStepIndex >= 0 ? mruResult?.steps[safeStepIndex] : null;
     const hasVisibleMiss =
       (viewFilter !== 'mru' && lruCur?.outcome === 'MISS') ||
       (viewFilter !== 'lru' && mruCur?.outcome === 'MISS');
 
-    const baseDurationMs = hasVisibleMiss
-      ? effectiveConfig.readPolicy === 'load-through'
-        ? 1950
-        : 2450
-      : 1350;
+    const baseDurationMs =
+      safeStepIndex < 0
+        ? 120
+        : hasVisibleMiss
+          ? effectiveConfig.readPolicy === 'load-through'
+            ? 1950
+            : 2450
+          : 1350;
 
-    const delayMs = Math.max(650, Math.round(baseDurationMs / speedMultiplier));
+    const delayMs =
+      safeStepIndex < 0
+        ? 120
+        : Math.max(650, Math.round(baseDurationMs / speedMultiplier));
     const timer = window.setTimeout(() => {
       setCurrentStepIndex((prev) => Math.min(prev + 1, totalSteps - 1));
     }, delayMs);
@@ -205,7 +212,7 @@ export default function App() {
     if (isPlaying) {
       setIsPlaying(false);
     } else {
-      if (safeStepIndex >= totalSteps - 1) {
+      if (safeStepIndex >= totalSteps - 1 || safeStepIndex < 0) {
         setCurrentStepIndex(0);
       }
       setIsPlaying(true);
@@ -214,12 +221,12 @@ export default function App() {
 
   const handleStepBack = useCallback(() => {
     setIsPlaying(false);
-    setCurrentStepIndex((prev) => Math.max(0, prev - 1));
+    setCurrentStepIndex((prev) => Math.max(-1, prev - 1));
   }, []);
 
   const handleStepForward = useCallback(() => {
     setIsPlaying(false);
-    setCurrentStepIndex((prev) => Math.min(Math.max(0, totalSteps - 1), prev + 1));
+    setCurrentStepIndex((prev) => Math.min(Math.max(-1, totalSteps - 1), prev + 1));
   }, [totalSteps]);
 
   useEffect(() => {
@@ -263,20 +270,37 @@ export default function App() {
   };
 
   const displayIndex =
-    executionMode === 'final' ? Math.max(0, totalSteps - 1) : safeStepIndex;
+    executionMode === 'final' ? Math.max(-1, totalSteps - 1) : safeStepIndex;
 
-  const activeLruStep = lruResult?.steps[displayIndex] ?? null;
-  const activeMruStep = mruResult?.steps[displayIndex] ?? null;
+  const activeLruStep = displayIndex >= 0 ? lruResult?.steps[displayIndex] ?? null : null;
+  const activeMruStep = displayIndex >= 0 ? mruResult?.steps[displayIndex] ?? null : null;
+
+  const emptyStats = useMemo(
+    () =>
+      calculateStats(
+        0,
+        0,
+        effectiveConfig.blockSize,
+        effectiveConfig.cacheTime,
+        effectiveConfig.memoryTime,
+        effectiveConfig.readPolicy
+      ),
+    [effectiveConfig]
+  );
 
   const displayedLruStats =
     executionMode === 'final'
       ? lruResult?.finalStats ?? null
-      : activeLruStep?.cumulativeStats ?? lruResult?.finalStats ?? null;
+      : displayIndex < 0
+        ? emptyStats
+        : activeLruStep?.cumulativeStats ?? lruResult?.finalStats ?? null;
 
   const displayedMruStats =
     executionMode === 'final'
       ? mruResult?.finalStats ?? null
-      : activeMruStep?.cumulativeStats ?? mruResult?.finalStats ?? null;
+      : displayIndex < 0
+        ? emptyStats
+        : activeMruStep?.cumulativeStats ?? mruResult?.finalStats ?? null;
 
   return (
     <div className="flex min-h-screen w-full bg-background text-foreground">
@@ -333,7 +357,7 @@ export default function App() {
             onStepForward={handleStepForward}
             onReset={() => {
               setIsPlaying(false);
-              setCurrentStepIndex(0);
+              setCurrentStepIndex(-1);
             }}
             onJumpToEnd={() => {
               setIsPlaying(false);

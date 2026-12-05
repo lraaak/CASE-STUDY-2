@@ -96,8 +96,8 @@ export function SequencePlaybackBar({
                 variant="outline"
                 size="icon"
                 onClick={onReset}
-                disabled={currentStepIndex === 0}
-                title="Reset to Step 1"
+                disabled={currentStepIndex < 0}
+                title="Reset to Empty Cache"
               >
                 <SkipBack className="size-3.5" />
               </Button>
@@ -105,7 +105,7 @@ export function SequencePlaybackBar({
                 variant="outline"
                 size="icon"
                 onClick={onStepBack}
-                disabled={currentStepIndex === 0}
+                disabled={currentStepIndex < 0}
                 title="Step Back (←)"
               >
                 <ChevronLeft className="size-4" />
@@ -171,10 +171,18 @@ export function SequencePlaybackBar({
 
           {/* Right: Step Counter + Sequence Editor Toggle */}
           <div className="flex items-center gap-2.5">
-            {isAnimatedMode && lruStep && (
+            {isAnimatedMode && totalSteps > 0 && (
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                Step <strong className="text-foreground">{currentStepIndex + 1}</strong>/{totalSteps} · Block{' '}
-                <strong className="text-foreground">{lruStep.blockAccessed}</strong>
+                {lruStep ? (
+                  <>
+                    Step <strong className="text-foreground">{currentStepIndex + 1}</strong>/{totalSteps} · Block{' '}
+                    <strong className="text-foreground">{lruStep.blockAccessed}</strong>
+                  </>
+                ) : (
+                  <>
+                    Step <strong className="text-foreground">0</strong>/{totalSteps} · Ready
+                  </>
+                )}
               </span>
             )}
 
@@ -193,16 +201,16 @@ export function SequencePlaybackBar({
           </div>
         </div>
 
-        {/* Step Scrubber */}
-        {isAnimatedMode && totalSteps > 1 && (
+        {/* Step Scrubber (0 = Empty Cache, 1..N = Steps) */}
+        {isAnimatedMode && totalSteps > 0 && (
           <div className="flex items-center gap-3">
-            <span className="font-mono text-[11px] text-muted-foreground">1</span>
+            <span className="font-mono text-[11px] text-muted-foreground">0</span>
             <Slider
               min={0}
-              max={totalSteps - 1}
+              max={totalSteps}
               step={1}
-              value={[currentStepIndex]}
-              onValueChange={([val]) => onScrub(val)}
+              value={[currentStepIndex + 1]}
+              onValueChange={([val]) => onScrub(val - 1)}
               aria-label="Simulation step"
             />
             <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
