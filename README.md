@@ -6,7 +6,7 @@
 - **Group:** Group 6
 - **Live Deployment:** https://case-study-2-jet.vercel.app/
 - **Repository:** https://github.com/lraaak/CASE-STUDY-2
-- **Video Walkthrough (YouTube):** *(Add YouTube video link here)*
+- **Video Walkthrough (YouTube):** *(https://youtu.be/hMg92tv9H_w)*
 
 ---
 
