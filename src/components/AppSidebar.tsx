@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Play,
   Camera,
+  Search,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -16,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { MathTex } from '@/components/ui/math-tex';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Select,
@@ -37,6 +39,7 @@ interface AppSidebarProps {
   memoryTimeInput: string;
   readPolicy: ReadPolicy;
   executionMode: ExecutionMode;
+  showLookupAnimation: boolean;
   blockSizeError: string | null;
   cacheBlocksError: string | null;
   timingError: string | null;
@@ -50,6 +53,7 @@ interface AppSidebarProps {
   onMemoryTimeChange: (val: string) => void;
   onReadPolicyChange: (policy: ReadPolicy) => void;
   onExecutionModeChange: (mode: ExecutionMode) => void;
+  onShowLookupAnimationChange: (enabled: boolean) => void;
   onSelectPreset: (preset: 'sequential' | 'mid-repeat' | 'random') => void;
 }
 
@@ -66,6 +70,7 @@ export function AppSidebar({
   memoryTimeInput,
   readPolicy,
   executionMode,
+  showLookupAnimation,
   blockSizeError,
   cacheBlocksError,
   timingError,
@@ -79,6 +84,7 @@ export function AppSidebar({
   onMemoryTimeChange,
   onReadPolicyChange,
   onExecutionModeChange,
+  onShowLookupAnimationChange,
   onSelectPreset,
 }: AppSidebarProps) {
   const missPenalty =
@@ -115,7 +121,7 @@ export function AppSidebar({
       {/* Scrollable Controls Body */}
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {/* Execution Mode */}
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="text-[11px] font-medium text-muted-foreground">
             Execution Mode
           </div>
@@ -135,6 +141,35 @@ export function AppSidebar({
               </TabsTrigger>
             </TabsList>
           </Tabs>
+
+          {/* Hit / Miss Lookup Animation Toggle */}
+          <div
+            className={cn(
+              'flex items-center justify-between gap-2.5 rounded-md border border-sidebar-border/80 bg-sidebar-accent/35 px-2.5 py-2 transition-opacity',
+              executionMode === 'final' && 'opacity-55'
+            )}
+          >
+            <div className="min-w-0 space-y-0.5">
+              <Label
+                htmlFor="lookup-animation-toggle"
+                className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sidebar-foreground"
+              >
+                <Search className="size-3 shrink-0 text-sky-400" />
+                <span className="truncate">Hit/Miss Lookup</span>
+              </Label>
+              <p className="text-[10px] leading-tight text-muted-foreground">
+                {executionMode === 'final'
+                  ? 'Applies in Animated mode'
+                  : 'Animate CPU searching cache'}
+              </p>
+            </div>
+            <Switch
+              id="lookup-animation-toggle"
+              checked={showLookupAnimation}
+              onCheckedChange={onShowLookupAnimationChange}
+              aria-label="Toggle cache hit and miss lookup animation"
+            />
+          </div>
         </div>
 
         <Separator />

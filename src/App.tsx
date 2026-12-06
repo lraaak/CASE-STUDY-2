@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SequencePlaybackBar } from '@/components/SequencePlaybackBar';
-import { MemoryTransferStage } from '@/components/MemoryTransferStage';
+import {
+  MemoryTransferStage,
+  estimateStepDurationMs,
+} from '@/components/MemoryTransferStage';
 import { ComparisonMetrics } from '@/components/ComparisonMetrics';
 import { TraceLogPanel } from '@/components/TraceLogPanel';
 import { Card, CardContent } from '@/components/ui/card';
@@ -40,6 +43,7 @@ export default function App() {
   const [memoryTimeInput, setMemoryTimeInput] = useState(String(DEFAULT_MEMORY_TIME));
   const [readPolicy, setReadPolicy] = useState<ReadPolicy>('non-load-through');
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('animated');
+  const [showLookupAnimation, setShowLookupAnimation] = useState(true);
   const [viewFilter, setViewFilter] = useState<ViewFilter>('both');
 
   const [activeTestCase, setActiveTestCase] = useState<TestCaseId>('sequential');
@@ -173,17 +177,24 @@ export default function App() {
 
     const lruCur = safeStepIndex >= 0 ? lruResult?.steps[safeStepIndex] : null;
     const mruCur = safeStepIndex >= 0 ? mruResult?.steps[safeStepIndex] : null;
-    const hasVisibleMiss =
-      (viewFilter !== 'mru' && lruCur?.outcome === 'MISS') ||
-      (viewFilter !== 'lru' && mruCur?.outcome === 'MISS');
+
+    const visibleDurations: number[] = [];
+    if (viewFilter !== 'mru' && lruCur) {
+      visibleDurations.push(
+        estimateStepDurationMs(lruCur, effectiveConfig, showLookupAnimation)
+      );
+    }
+    if (viewFilter !== 'lru' && mruCur) {
+      visibleDurations.push(
+        estimateStepDurationMs(mruCur, effectiveConfig, showLookupAnimation)
+      );
+    }
 
     const baseDurationMs =
       safeStepIndex < 0
         ? 120
-        : hasVisibleMiss
-          ? effectiveConfig.readPolicy === 'load-through'
-            ? 1950
-            : 2450
+        : visibleDurations.length > 0
+          ? Math.max(...visibleDurations)
           : 1350;
 
     const delayMs =
@@ -201,7 +212,8 @@ export default function App() {
     safeStepIndex,
     totalSteps,
     speedMultiplier,
-    effectiveConfig.readPolicy,
+    effectiveConfig,
+    showLookupAnimation,
     lruResult,
     mruResult,
     viewFilter,
@@ -314,6 +326,7 @@ export default function App() {
         memoryTimeInput={memoryTimeInput}
         readPolicy={readPolicy}
         executionMode={executionMode}
+        showLookupAnimation={showLookupAnimation}
         blockSizeError={blockSizeValidation.error}
         cacheBlocksError={cacheBlocksValidation.error}
         timingError={timingError}
@@ -327,6 +340,7 @@ export default function App() {
         onMemoryTimeChange={setMemoryTimeInput}
         onReadPolicyChange={setReadPolicy}
         onExecutionModeChange={handleExecutionModeChange}
+        onShowLookupAnimationChange={setShowLookupAnimation}
         onSelectPreset={handleSelectPreset}
       />
 
@@ -381,6 +395,7 @@ export default function App() {
                 viewFilter={viewFilter}
                 config={effectiveConfig}
                 isAnimatedMode={executionMode === 'animated'}
+                showLookupAnimation={showLookupAnimation}
                 speedMultiplier={speedMultiplier}
               />
 

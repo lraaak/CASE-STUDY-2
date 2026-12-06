@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Cpu, HardDrive, Layers, ArrowRight } from 'lucide-react';
+import {
+  Cpu,
+  HardDrive,
+  Layers,
+  ArrowRight,
+  ArrowLeft,
+  Search,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -28,6 +37,7 @@ interface MemoryTransferStageProps {
   viewFilter: ViewFilter;
   config: SimulationConfig;
   isAnimatedMode: boolean;
+  showLookupAnimation: boolean;
   speedMultiplier: number;
 }
 
@@ -38,10 +48,65 @@ interface TransferPipelineProps {
   firstBlock: number;
   config: SimulationConfig;
   isAnimatedMode: boolean;
+  showLookupAnimation: boolean;
   speedMultiplier: number;
 }
 
-type TransferPhase = 'evict' | 'transfer' | 'deliver';
+type TransferPhase = 'lookup' | 'verdict' | 'evict' | 'transfer' | 'deliver';
+
+export const LOOKUP_TIMING = {
+  probeArrivalMs: 700,
+  perBatchSmallCacheMs: 520,
+  perBatchLargeCacheMs: 340,
+  verdictHitMs: 1150,
+  verdictMissMs: 1400,
+  evictWithVictimMs: 540,
+  evictEmptyMs: 380,
+  transferMs: 920,
+} as const;
+
+export function estimateStepDurationMs(
+  step: TraceStep,
+  config: SimulationConfig,
+  showLookupAnimation: boolean
+): number {
+  const isHit = step.outcome === 'HIT';
+  const isLoadThrough = config.readPolicy === 'load-through';
+  const hasEviction = !isHit && step.evictedBlock !== null;
+
+  if (!showLookupAnimation) {
+    if (isHit) return 1350;
+    return isLoadThrough ? 1950 : 2450;
+  }
+
+  const batchSize =
+    config.cacheBlocks <= 8 ? 1 : Math.ceil(config.cacheBlocks / 8);
+  const perBatch =
+    config.cacheBlocks <= 4
+      ? LOOKUP_TIMING.perBatchSmallCacheMs
+      : LOOKUP_TIMING.perBatchLargeCacheMs;
+  const scanBatches = isHit
+    ? Math.floor(step.targetFrameIndex / batchSize) + 1
+    : Math.ceil(config.cacheBlocks / batchSize);
+
+  const lookupTotal = LOOKUP_TIMING.probeArrivalMs + scanBatches * perBatch;
+
+  if (isHit) {
+    return lookupTotal + LOOKUP_TIMING.verdictHitMs + 1150;
+  }
+
+  const evictMs = hasEviction
+    ? LOOKUP_TIMING.evictWithVictimMs
+    : LOOKUP_TIMING.evictEmptyMs;
+  const tailMs = isLoadThrough ? 450 : 1050;
+  return (
+    lookupTotal +
+    LOOKUP_TIMING.verdictMissMs +
+    evictMs +
+    LOOKUP_TIMING.transferMs +
+    tailMs
+  );
+}
 
 /**
  * Aligns the 4-block Main Memory view to stable 4-block pages (0-3, 4-7, 8-11, ...)
@@ -75,6 +140,7 @@ function TransferPipeline({
   firstBlock,
   config,
   isAnimatedMode,
+  showLookupAnimation,
   speedMultiplier,
 }: TransferPipelineProps) {
   const isIdle = step === null;
@@ -83,25 +149,65 @@ function TransferPipeline({
   const isLoadThrough = config.readPolicy === 'load-through';
   const hasEviction = isMiss && step.evictedBlock !== null;
   const currentBlock = step ? step.blockAccessed : firstBlock;
+  const lookupEnabled = isAnimatedMode && showLookupAnimation && !isIdle;
 
   const stepKey = step
-    ? `${step.stepNumber}-${step.blockAccessed}-${config.readPolicy}-${isAnimatedMode ? 'a' : 'f'}`
+    ? `${step.stepNumber}-${step.blockAccessed}-${config.readPolicy}-${isAnimatedMode ? 'a' : 'f'}-${showLookupAnimation ? 'l1' : 'l0'}`
     : `idle-${firstBlock}-${config.readPolicy}`;
-  const initialPhase: TransferPhase = isAnimatedMode && isMiss ? 'evict' : 'deliver';
 
-  // Store { key, phase } together so the very first render of a new step synchronously
-  // starts in `initialPhase` with zero 1-frame flash or backward snap before useEffect runs.
+  const initialPhase: TransferPhase =
+    !isAnimatedMode || isIdle
+      ? 'deliver'
+      : showLookupAnimation
+        ? 'lookup'
+        : isMiss
+          ? 'evict'
+          : 'deliver';
+
+  // Store { key, phase, probeStep } together so the very first render of a new step
+  // synchronously starts in `initialPhase` with zero 1-frame flash before useEffect runs.
   const [phaseState, setPhaseState] = useState<{
     key: string;
     phase: TransferPhase;
-  }>({ key: stepKey, phase: initialPhase });
+    probeStep: number;
+  }>({ key: stepKey, phase: initialPhase, probeStep: -1 });
 
   const phase: TransferPhase =
     phaseState.key === stepKey ? phaseState.phase : initialPhase;
+  const probeStep: number =
+    phaseState.key === stepKey ? phaseState.probeStep : -1;
 
-  const evictBeatMs = Math.round((hasEviction ? 540 : 380) / speedMultiplier);
-  const transferBeatMs = Math.round(920 / speedMultiplier);
+  const batchSize =
+    config.cacheBlocks <= 8 ? 1 : Math.ceil(config.cacheBlocks / 8);
+  const scanBatches = step
+    ? isHit
+      ? Math.floor(step.targetFrameIndex / batchSize) + 1
+      : Math.ceil(config.cacheBlocks / batchSize)
+    : 0;
+
+  const probeArrivalMs = Math.round(
+    LOOKUP_TIMING.probeArrivalMs / speedMultiplier
+  );
+  const perBatchMs = Math.round(
+    (config.cacheBlocks <= 4
+      ? LOOKUP_TIMING.perBatchSmallCacheMs
+      : LOOKUP_TIMING.perBatchLargeCacheMs) / speedMultiplier
+  );
+  const verdictBeatMs = Math.round(
+    (isHit ? LOOKUP_TIMING.verdictHitMs : LOOKUP_TIMING.verdictMissMs) /
+      speedMultiplier
+  );
+  const evictBeatMs = Math.round(
+    (hasEviction
+      ? LOOKUP_TIMING.evictWithVictimMs
+      : LOOKUP_TIMING.evictEmptyMs) / speedMultiplier
+  );
+  const transferBeatMs = Math.round(LOOKUP_TIMING.transferMs / speedMultiplier);
   const busDurationSec = Math.max(0.42, Math.min(1.2, 0.8 / speedMultiplier));
+  const lookupPulseDurationSec = Math.max(
+    0.35,
+    Math.min(1.4, 0.72 / speedMultiplier)
+  );
 
   const glideTransition = {
     type: 'spring' as const,
@@ -111,28 +217,110 @@ function TransferPipeline({
   };
 
   useEffect(() => {
-    if (!isAnimatedMode || isHit) {
-      setPhaseState({ key: stepKey, phase: 'deliver' });
+    const timers: number[] = [];
+
+    if (!isAnimatedMode || isIdle) {
+      setPhaseState({ key: stepKey, phase: 'deliver', probeStep: -1 });
       return;
     }
 
-    setPhaseState({ key: stepKey, phase: 'evict' });
+    if (!showLookupAnimation) {
+      if (isHit) {
+        setPhaseState({ key: stepKey, phase: 'deliver', probeStep: -1 });
+        return;
+      }
 
-    const t1 = window.setTimeout(() => {
-      setPhaseState({ key: stepKey, phase: 'transfer' });
-    }, evictBeatMs);
+      setPhaseState({ key: stepKey, phase: 'evict', probeStep: -1 });
 
-    const t2 = !isLoadThrough
-      ? window.setTimeout(() => {
-          setPhaseState({ key: stepKey, phase: 'deliver' });
-        }, evictBeatMs + transferBeatMs)
-      : null;
+      timers.push(
+        window.setTimeout(() => {
+          setPhaseState({ key: stepKey, phase: 'transfer', probeStep: -1 });
+        }, evictBeatMs)
+      );
+
+      if (!isLoadThrough) {
+        timers.push(
+          window.setTimeout(() => {
+            setPhaseState({ key: stepKey, phase: 'deliver', probeStep: -1 });
+          }, evictBeatMs + transferBeatMs)
+        );
+      }
+
+      return () => {
+        timers.forEach((id) => window.clearTimeout(id));
+      };
+    }
+
+    // Lookup animation enabled:
+    // 1) CPU sends lookup request -> Cache scans frames in batches
+    setPhaseState({ key: stepKey, phase: 'lookup', probeStep: -1 });
+
+    for (let b = 0; b < scanBatches; b++) {
+      timers.push(
+        window.setTimeout(() => {
+          setPhaseState({ key: stepKey, phase: 'lookup', probeStep: b });
+        }, probeArrivalMs + b * perBatchMs)
+      );
+    }
+
+    const tLookupEnd = probeArrivalMs + scanBatches * perBatchMs;
+
+    // 2) Hit / Miss Verdict reveal
+    timers.push(
+      window.setTimeout(() => {
+        setPhaseState({ key: stepKey, phase: 'verdict', probeStep: scanBatches });
+      }, tLookupEnd)
+    );
+
+    const tAfterVerdict = tLookupEnd + verdictBeatMs;
+
+    if (isHit) {
+      // 3a) Cache Hit -> Deliver word from Cache to CPU
+      timers.push(
+        window.setTimeout(() => {
+          setPhaseState({ key: stepKey, phase: 'deliver', probeStep: scanBatches });
+        }, tAfterVerdict)
+      );
+    } else {
+      // 3b) Cache Miss -> Evict / locate RAM -> Transfer -> (Deliver if non-load-through)
+      timers.push(
+        window.setTimeout(() => {
+          setPhaseState({ key: stepKey, phase: 'evict', probeStep: scanBatches });
+        }, tAfterVerdict)
+      );
+
+      timers.push(
+        window.setTimeout(() => {
+          setPhaseState({ key: stepKey, phase: 'transfer', probeStep: scanBatches });
+        }, tAfterVerdict + evictBeatMs)
+      );
+
+      if (!isLoadThrough) {
+        timers.push(
+          window.setTimeout(() => {
+            setPhaseState({ key: stepKey, phase: 'deliver', probeStep: scanBatches });
+          }, tAfterVerdict + evictBeatMs + transferBeatMs)
+        );
+      }
+    }
 
     return () => {
-      window.clearTimeout(t1);
-      if (t2 !== null) window.clearTimeout(t2);
+      timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [stepKey, isAnimatedMode, isHit, isLoadThrough, evictBeatMs, transferBeatMs]);
+  }, [
+    stepKey,
+    isAnimatedMode,
+    isIdle,
+    showLookupAnimation,
+    isHit,
+    isLoadThrough,
+    scanBatches,
+    probeArrivalMs,
+    perBatchMs,
+    verdictBeatMs,
+    evictBeatMs,
+    transferBeatMs,
+  ]);
 
   const memoryPage = useMemo(
     () => buildStableMemoryPage(currentBlock),
@@ -149,18 +337,28 @@ function TransferPipeline({
     [prevStep, emptyFrames]
   );
 
+  const isLookupPhase = phase === 'lookup';
+  const isVerdictPhase = phase === 'verdict';
+  const isPostLookupMiss =
+    isMiss && (phase === 'evict' || phase === 'transfer' || phase === 'deliver');
+
+  // Show pre-access frames during lookup, verdict, and miss eviction so the user sees
+  // the actual cache contents being searched before any miss fill or recency update.
   const displayedFrames = isIdle
     ? emptyFrames
-    : isMiss && phase === 'evict'
+    : isLookupPhase || isVerdictPhase || (isMiss && phase === 'evict')
       ? prevFrames
       : step.frames;
   const validCount = displayedFrames.filter((f) => f.valid).length;
 
-  const busMemToCacheActive = isMiss && phase !== 'evict';
+  const busCpuToCacheActive = isLookupPhase && lookupEnabled;
+  const busMemToCacheActive =
+    isMiss && (phase === 'transfer' || phase === 'deliver');
   const busCacheToCpuActive =
-    isHit || (isMiss && !isLoadThrough && phase === 'deliver');
+    (isHit && phase === 'deliver') ||
+    (isMiss && !isLoadThrough && phase === 'deliver');
   const busLoadThroughBypassActive =
-    isMiss && isLoadThrough && phase !== 'evict';
+    isMiss && isLoadThrough && (phase === 'transfer' || phase === 'deliver');
 
   const stepLatency = isIdle
     ? 0
@@ -170,32 +368,44 @@ function TransferPipeline({
         ? config.cacheTime + config.memoryTime
         : 2 * config.cacheTime + config.blockSize * config.memoryTime;
 
-  const busKey = `${policy}-${step?.stepNumber ?? 0}-${config.readPolicy}`;
+  const busKey = `${policy}-${step?.stepNumber ?? 0}-${config.readPolicy}-${showLookupAnimation ? 'l1' : 'l0'}`;
   const gridColsClass =
     config.cacheBlocks <= 4
       ? 'grid-cols-1 sm:grid-cols-2'
       : 'grid-cols-2 sm:grid-cols-4';
   const needsScroll = config.cacheBlocks > 8;
 
+  const batchStart = probeStep * batchSize;
+  const batchEnd = Math.min(
+    config.cacheBlocks - 1,
+    (probeStep + 1) * batchSize - 1
+  );
+
   const phaseLabel = isIdle
     ? `Cache empty · press Play or Step Forward to fetch Block ${firstBlock}`
     : !isAnimatedMode
       ? 'Final Snapshot'
-      : isHit
-        ? 'Cache Hit · Reading from Cache'
-        : isLoadThrough
-          ? phase === 'evict'
-            ? hasEviction
-              ? `Selecting ${policy} Victim B${step.evictedBlock}…`
-              : `Locating Block ${step.blockAccessed} in RAM…`
-            : 'Simultaneous Fill (RAM → Cache) & Direct Bypass (RAM → CPU)'
-          : phase === 'evict'
-            ? hasEviction
-              ? `1/3 · Marking ${policy} Victim B${step.evictedBlock}`
-              : `1/3 · Fetching Block ${step.blockAccessed} from RAM`
-            : phase === 'transfer'
-              ? `2/3 · Sliding Block ${step.blockAccessed} → Frame F${step.targetFrameIndex}`
-              : `3/3 · Delivering Word from F${step.targetFrameIndex} → CPU`;
+      : isLookupPhase
+        ? `CPU searching cache tags for Block ${step.blockAccessed}…`
+        : isVerdictPhase
+          ? isHit
+            ? `Cache HIT · Found Block ${step.blockAccessed} in Frame F${step.targetFrameIndex}`
+            : `Cache MISS · Block ${step.blockAccessed} not found in cache`
+          : isHit
+            ? `Cache Hit · Delivering Block ${step.blockAccessed} from F${step.targetFrameIndex} → CPU`
+            : isLoadThrough
+              ? phase === 'evict'
+                ? hasEviction
+                  ? `Selecting ${policy} Victim B${step.evictedBlock}…`
+                  : `Locating Block ${step.blockAccessed} in RAM…`
+                : 'Simultaneous Fill (RAM → Cache) & Direct Bypass (RAM → CPU)'
+              : phase === 'evict'
+                ? hasEviction
+                  ? `Marking ${policy} Victim B${step.evictedBlock} & reading RAM`
+                  : `Fetching Block ${step.blockAccessed} from RAM`
+                : phase === 'transfer'
+                  ? `Loading Block ${step.blockAccessed} → Frame F${step.targetFrameIndex}`
+                  : `Delivering Word from F${step.targetFrameIndex} → CPU`;
 
   return (
     <LayoutGroup id={`transfer-stage-${policy}`}>
@@ -207,18 +417,33 @@ function TransferPipeline({
               FA + {policy}
             </span>
             {step ? (
-              <Badge
-                variant={isHit ? 'hit' : hasEviction ? 'evict' : 'miss'}
-                className="font-mono text-[10px]"
-              >
-                Block {step.blockAccessed} · {step.outcome}
-              </Badge>
+              isLookupPhase ? (
+                <Badge variant="lookup" className="font-mono text-[10px]">
+                  <Search className="size-2.5 animate-pulse" />
+                  Block {step.blockAccessed} · LOOKUP
+                </Badge>
+              ) : (
+                <Badge
+                  variant={
+                    isHit
+                      ? 'hit'
+                      : isVerdictPhase
+                        ? 'miss'
+                        : hasEviction
+                          ? 'evict'
+                          : 'miss'
+                  }
+                  className="font-mono text-[10px]"
+                >
+                  Block {step.blockAccessed} · {step.outcome}
+                </Badge>
+              )
             ) : (
               <Badge variant="secondary" className="font-mono text-[10px]">
                 Ready · Empty
               </Badge>
             )}
-            {hasEviction && step && (
+            {hasEviction && step && isPostLookupMiss && (
               <Badge variant="miss" className="font-mono text-[10px]">
                 Evicted B{step.evictedBlock} (F{step.targetFrameIndex})
               </Badge>
@@ -229,12 +454,12 @@ function TransferPipeline({
           </div>
 
           <Badge variant="outline" className="font-mono text-[10px] tabular-nums">
-            {isIdle ? '0 ns' : `+${stepLatency} ns`}
+            {isIdle ? '0 ns' : isLookupPhase ? 'searching…' : `+${stepLatency} ns`}
           </Badge>
         </div>
 
-        {/* 3-Station Hardware Stage: Main Memory ===(Bus 1)===> Cache ===(Bus 2)===> CPU */}
-        <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[192px_80px_1fr_80px_172px]">
+        {/* 3-Station Hardware Stage: Main Memory ===(Bus 1)===> Cache <===(Bus 2)===> CPU */}
+        <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-[192px_80px_1fr_84px_172px]">
           {/* Station 1: Main Memory (Stable 4-block pages to prevent per-step row jitter) */}
           <div className="rounded-lg border bg-card p-3">
             <div className="mb-2 flex items-center justify-between gap-1">
@@ -259,9 +484,9 @@ function TransferPipeline({
                     key={blockAddr}
                     className={cn(
                       'relative flex h-10 items-center justify-between rounded-md border px-2 font-mono text-[11px] tabular-nums transition-colors duration-200',
-                      isRequested && isMiss
+                      isRequested && isPostLookupMiss
                         ? 'border-amber-500/40 bg-amber-500/[0.06]'
-                        : isRequested && isHit
+                        : isRequested && isHit && !isLookupPhase
                           ? 'border-emerald-500/25 bg-emerald-500/[0.03]'
                           : isNextUp
                             ? 'border-border bg-secondary/40'
@@ -284,7 +509,7 @@ function TransferPipeline({
                       <span
                         className={cn(
                           'font-medium whitespace-nowrap',
-                          isRequested || isNextUp
+                          (isRequested && !isLookupPhase && !isVerdictPhase) || isNextUp
                             ? 'text-foreground'
                             : 'text-muted-foreground'
                         )}
@@ -358,7 +583,7 @@ function TransferPipeline({
                 busMemToCacheActive ? 'font-medium text-amber-400' : 'text-muted-foreground/50'
               )}
             >
-              {isMiss
+              {isPostLookupMiss
                 ? isLoadThrough
                   ? 'Fill (∥)'
                   : 'Step 1'
@@ -367,15 +592,46 @@ function TransferPipeline({
           </div>
 
           {/* Station 2: Cache Memory (No overflow clipping for <= 8 frames so layoutId glides freely) */}
-          <div className="rounded-lg border bg-card p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold">
+          <div
+            className={cn(
+              'rounded-lg border bg-card p-3 transition-colors duration-200',
+              isLookupPhase
+                ? 'border-sky-500/45 shadow-[0_0_0_1px_rgba(56,189,248,0.12)]'
+                : isVerdictPhase && isHit
+                  ? 'border-emerald-500/50 shadow-[0_0_0_1px_rgba(16,185,129,0.12)]'
+                  : isVerdictPhase && isMiss
+                    ? 'border-red-500/50 shadow-[0_0_0_1px_rgba(239,68,68,0.12)]'
+                    : 'border-border'
+            )}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap">
                 <Layers className="size-3.5 text-muted-foreground" />
                 Cache Memory ({validCount}/{config.cacheBlocks})
               </span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {policy === 'LRU' ? 'Evicts oldest' : 'Evicts newest'}
-              </span>
+
+              {isLookupPhase && step ? (
+                <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-300">
+                  <Search className="size-2.5 animate-pulse" />
+                  Find B{step.blockAccessed}
+                </span>
+              ) : isVerdictPhase && step ? (
+                isHit ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                    <CheckCircle2 className="size-2.5" />
+                    HIT · F{step.targetFrameIndex}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                    <XCircle className="size-2.5" />
+                    MISS · Not Found
+                  </span>
+                )
+              ) : (
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {policy === 'LRU' ? 'Evicts oldest' : 'Evicts newest'}
+                </span>
+              )}
             </div>
 
             <div
@@ -386,28 +642,58 @@ function TransferPipeline({
               )}
             >
               {displayedFrames.map((frame) => {
-                const isTargetFrame = step !== null && frame.frameIndex === step.targetFrameIndex;
-                const isHitFrame = isHit && isTargetFrame;
+                const isTargetFrame =
+                  step !== null && frame.frameIndex === step.targetFrameIndex;
+                const isHitFrame = isHit && isTargetFrame && phase === 'deliver';
                 const isIncomingMiss =
-                  isMiss && phase !== 'evict' && isTargetFrame && step !== null;
+                  isMiss &&
+                  (phase === 'transfer' || phase === 'deliver') &&
+                  isTargetFrame &&
+                  step !== null;
                 const isAboutToEvict =
                   hasEviction && phase === 'evict' && isTargetFrame;
+
+                const isProbingFrame =
+                  isLookupPhase &&
+                  probeStep >= 0 &&
+                  frame.frameIndex >= batchStart &&
+                  frame.frameIndex <= batchEnd;
+
+                const isMatchVerdictFrame =
+                  isVerdictPhase && isHit && isTargetFrame;
+
+                const isCheckedMismatchFrame =
+                  (isLookupPhase &&
+                    probeStep >= 0 &&
+                    frame.frameIndex < batchStart &&
+                    !(isHit && isTargetFrame)) ||
+                  (isVerdictPhase &&
+                    step !== null &&
+                    (isMiss || (isHit && frame.frameIndex < step.targetFrameIndex)));
 
                 return (
                   <div
                     key={frame.frameIndex}
                     className={cn(
-                      'relative flex flex-col justify-between rounded-md border p-2.5 transition-colors duration-200',
-                      isHitFrame
-                        ? 'border-emerald-500/50 bg-emerald-500/[0.08]'
-                        : isAboutToEvict
-                          ? 'border-red-500/60 bg-red-500/[0.10]'
-                          : isIncomingMiss
-                            ? 'border-amber-500/45 bg-amber-500/[0.05]'
-                            : 'border-border bg-background/50'
+                      'relative flex flex-col justify-between rounded-md border p-2.5 transition-colors duration-150',
+                      isProbingFrame
+                        ? 'border-sky-400/90 bg-sky-500/[0.12] shadow-[0_0_12px_rgba(56,189,248,0.18)]'
+                        : isMatchVerdictFrame
+                          ? 'border-emerald-400/90 bg-emerald-500/[0.14] shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                          : isCheckedMismatchFrame
+                            ? isVerdictPhase && isMiss
+                              ? 'border-red-500/55 bg-red-500/[0.08]'
+                              : 'border-red-500/35 bg-red-500/[0.04]'
+                            : isHitFrame
+                              ? 'border-emerald-500/50 bg-emerald-500/[0.08]'
+                              : isAboutToEvict
+                                ? 'border-red-500/60 bg-red-500/[0.10]'
+                                : isIncomingMiss
+                                  ? 'border-amber-500/45 bg-amber-500/[0.05]'
+                                  : 'border-border bg-background/50'
                     )}
                   >
-                    {/* Top Meta Row: Frame Index, Valid Bit, Next Victim */}
+                    {/* Top Meta Row: Frame Index, Valid Bit, Lookup Status / Next Victim */}
                     <div className="flex items-center justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
                       <span className="flex items-center gap-1.5">
                         <span className="font-semibold text-foreground/90">
@@ -418,15 +704,44 @@ function TransferPipeline({
                         </span>
                       </span>
                       <span className="flex items-center gap-1">
-                        {frame.isNextVictim && phase !== 'evict' && (
-                          <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-400">
-                            next victim
+                        {isProbingFrame && step ? (
+                          <span className="rounded bg-sky-500/20 px-1 py-0.2 text-[9px] font-semibold text-sky-300">
+                            {config.cacheBlocks > 4 ? 'CHK' : `=B${step.blockAccessed}?`}
                           </span>
+                        ) : isMatchVerdictFrame ? (
+                          <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-semibold text-emerald-300">
+                            {config.cacheBlocks > 4 ? 'HIT ✓' : 'MATCH ✓'}
+                          </span>
+                        ) : isCheckedMismatchFrame ? (
+                          <span className="rounded bg-red-500/15 px-1 py-0.2 text-[9px] font-medium text-red-400">
+                            {isVerdictPhase && isMiss
+                              ? config.cacheBlocks > 4
+                                ? 'MISS'
+                                : 'MISS ✗'
+                              : '≠'}
+                          </span>
+                        ) : (
+                          frame.isNextVictim &&
+                          phase !== 'evict' &&
+                          !isLookupPhase &&
+                          !isVerdictPhase && (
+                            <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-400">
+                              next victim
+                            </span>
+                          )
                         )}
                         <span
                           className={cn(
                             'size-1.5 rounded-full',
-                            frame.valid ? 'bg-emerald-400' : 'bg-muted-foreground/30'
+                            isProbingFrame
+                              ? 'bg-sky-400'
+                              : isMatchVerdictFrame
+                                ? 'bg-emerald-400'
+                                : isCheckedMismatchFrame
+                                  ? 'bg-red-400'
+                                  : frame.valid
+                                    ? 'bg-emerald-400'
+                                    : 'bg-muted-foreground/30'
                           )}
                         />
                       </span>
@@ -444,29 +759,56 @@ function TransferPipeline({
                                 : undefined
                             }
                             animate={
-                              isHitFrame
+                              isProbingFrame
                                 ? {
-                                    backgroundColor: [
-                                      'rgba(16, 185, 129, 0.42)',
-                                      'rgba(16, 185, 129, 0.14)',
-                                    ],
-                                    borderColor: [
-                                      'rgba(16, 185, 129, 0.95)',
-                                      'rgba(16, 185, 129, 0.5)',
-                                    ],
-                                    scale: [1.04, 1],
+                                    backgroundColor: 'rgba(56, 189, 248, 0.22)',
+                                    borderColor: 'rgba(56, 189, 248, 0.9)',
+                                    scale: 1.03,
                                   }
-                                : isAboutToEvict
+                                : isMatchVerdictFrame
                                   ? {
-                                      backgroundColor: 'rgba(239, 68, 68, 0.22)',
-                                      borderColor: 'rgba(239, 68, 68, 0.85)',
-                                      scale: 1,
+                                      backgroundColor: [
+                                        'rgba(16, 185, 129, 0.48)',
+                                        'rgba(16, 185, 129, 0.22)',
+                                      ],
+                                      borderColor: 'rgba(52, 211, 153, 0.95)',
+                                      scale: [1.05, 1.02],
                                     }
-                                  : {
-                                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                                      borderColor: 'rgba(255, 255, 255, 0.12)',
-                                      scale: 1,
-                                    }
+                                  : isCheckedMismatchFrame
+                                    ? {
+                                        backgroundColor:
+                                          isVerdictPhase && isMiss
+                                            ? 'rgba(239, 68, 68, 0.16)'
+                                            : 'rgba(239, 68, 68, 0.08)',
+                                        borderColor:
+                                          isVerdictPhase && isMiss
+                                            ? 'rgba(239, 68, 68, 0.65)'
+                                            : 'rgba(239, 68, 68, 0.35)',
+                                        scale: 1,
+                                      }
+                                    : isHitFrame
+                                      ? {
+                                          backgroundColor: [
+                                            'rgba(16, 185, 129, 0.42)',
+                                            'rgba(16, 185, 129, 0.14)',
+                                          ],
+                                          borderColor: [
+                                            'rgba(16, 185, 129, 0.95)',
+                                            'rgba(16, 185, 129, 0.5)',
+                                          ],
+                                          scale: [1.04, 1],
+                                        }
+                                      : isAboutToEvict
+                                        ? {
+                                            backgroundColor: 'rgba(239, 68, 68, 0.22)',
+                                            borderColor: 'rgba(239, 68, 68, 0.85)',
+                                            scale: 1,
+                                          }
+                                        : {
+                                            backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                                            borderColor: 'rgba(255, 255, 255, 0.12)',
+                                            scale: 1,
+                                          }
                             }
                             exit={{
                               opacity: 0,
@@ -479,35 +821,52 @@ function TransferPipeline({
                               transition: { duration: 0.55, ease: [0.4, 0, 1, 1] },
                             }}
                             transition={
-                              isHitFrame
-                                ? { duration: 0.65, ease: 'easeOut' }
-                                : glideTransition
+                              isProbingFrame || isCheckedMismatchFrame
+                                ? { duration: 0.24, ease: 'easeOut' }
+                                : isMatchVerdictFrame
+                                  ? { duration: 0.45, ease: 'easeOut' }
+                                  : isHitFrame
+                                    ? { duration: 0.65, ease: 'easeOut' }
+                                    : glideTransition
                             }
                             className={cn(
                               'rounded border px-2 py-1 font-mono tabular-nums',
-                              isHitFrame
-                                ? 'text-emerald-300'
-                                : isAboutToEvict
-                                  ? 'text-red-300'
-                                  : 'text-foreground'
+                              isProbingFrame
+                                ? 'text-sky-200'
+                                : isMatchVerdictFrame || isHitFrame
+                                  ? 'text-emerald-300'
+                                  : isCheckedMismatchFrame || isAboutToEvict
+                                    ? 'text-red-300'
+                                    : 'text-foreground'
                             )}
                           >
                             <div className="flex items-center justify-between gap-1 text-[11px] font-semibold whitespace-nowrap">
                               <span>
-                                {config.cacheBlocks > 4 ? `B${frame.blockAddress}` : `Block ${frame.blockAddress}`}
+                                {config.cacheBlocks > 4
+                                  ? `B${frame.blockAddress}`
+                                  : `Block ${frame.blockAddress}`}
                               </span>
                               <span className="text-[10px] font-medium">
-                                {isHitFrame
-                                  ? 'HIT'
-                                  : isAboutToEvict
-                                    ? 'EVICT'
-                                    : `#${frame.recencyRank}${
-                                        frame.recencyRank === 1
-                                          ? ' MRU'
-                                          : frame.recencyRank === validCount && validCount > 1
-                                            ? ' LRU'
-                                            : ''
-                                      }`}
+                                {isProbingFrame
+                                  ? 'CHK'
+                                  : isMatchVerdictFrame
+                                    ? 'HIT ✓'
+                                    : isCheckedMismatchFrame && step
+                                      ? config.cacheBlocks > 4
+                                        ? '≠'
+                                        : `≠ B${step.blockAccessed}`
+                                      : isHitFrame
+                                        ? 'HIT'
+                                        : isAboutToEvict
+                                          ? 'EVICT'
+                                          : `#${frame.recencyRank}${
+                                              frame.recencyRank === 1
+                                                ? ' MRU'
+                                                : frame.recencyRank === validCount &&
+                                                    validCount > 1
+                                                  ? ' LRU'
+                                                  : ''
+                                            }`}
                               </span>
                             </div>
                             <div className="mt-0.5 flex items-center justify-between text-[10px] text-muted-foreground">
@@ -518,12 +877,29 @@ function TransferPipeline({
                             </div>
                           </motion.div>
                         ) : (
-                          <div
+                          <motion.div
                             key={`empty-${frame.frameIndex}`}
-                            className="flex h-[44px] items-center justify-center rounded border border-dashed border-border/60 font-mono text-[10px] text-muted-foreground/45"
+                            animate={
+                              isProbingFrame
+                                ? { scale: 1.02 }
+                                : { scale: 1 }
+                            }
+                            transition={{ duration: 0.15 }}
+                            className={cn(
+                              'flex h-[44px] items-center justify-center rounded border border-dashed font-mono text-[10px] transition-colors duration-150',
+                              isProbingFrame
+                                ? 'border-sky-400/80 bg-sky-500/15 font-medium text-sky-300'
+                                : isCheckedMismatchFrame
+                                  ? 'border-red-500/45 bg-red-500/[0.06] text-red-400/80'
+                                  : 'border-border/60 text-muted-foreground/45'
+                            )}
                           >
-                            empty
-                          </div>
+                            {isProbingFrame && step
+                              ? `checking B${step.blockAccessed}…`
+                              : isCheckedMismatchFrame
+                                ? 'empty · miss'
+                                : 'empty'}
+                          </motion.div>
                         )}
                       </AnimatePresence>
                     </div>
@@ -533,139 +909,316 @@ function TransferPipeline({
             </div>
           </div>
 
-          {/* Animated SVG Data Bus 2: Cache -> CPU */}
+          {/* Animated SVG Bus 2: Cache <===> CPU (Dual-Track when Lookup Animation is ON) */}
           <div className="flex flex-col items-center justify-center">
-            <svg
-              viewBox="0 0 88 44"
-              className="hidden h-11 w-full overflow-visible lg:block"
-              aria-label="Cache to CPU data bus"
-            >
-              <line
-                x1="4"
-                y1="22"
-                x2="78"
-                y2="22"
-                className="stroke-border"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <polygon points="84,22 74,16 74,28" className="fill-muted-foreground/35" />
+            {showLookupAnimation && isAnimatedMode ? (
+              <svg
+                viewBox="0 0 88 44"
+                className="hidden h-11 w-full overflow-visible lg:block"
+                aria-label="CPU Lookup and Cache to CPU Data Bus"
+              >
+                {/* Top Track: CPU -> Cache Lookup Request (pointing left) */}
+                <line
+                  x1="10"
+                  y1="13"
+                  x2="84"
+                  y2="13"
+                  className="stroke-border"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+                <polygon
+                  points="4,13 13,8.5 13,17.5"
+                  className="fill-muted-foreground/35"
+                />
 
-              {busCacheToCpuActive && (
-                <>
-                  <motion.line
-                    key={`bus2-line-${busKey}-${phase}`}
-                    x1="4"
-                    y1="22"
-                    x2="78"
-                    y2="22"
-                    stroke={isHit ? '#10b981' : '#fafafa'}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    initial={{ pathLength: 0, opacity: 0.5 }}
-                    animate={{ pathLength: 1, opacity: 1 }}
-                    transition={{
-                      duration: busDurationSec * 0.85,
-                      ease: [0.22, 1, 0.36, 1],
-                    }}
-                  />
-                  <motion.circle
-                    key={`bus2-dot-${busKey}-${phase}`}
-                    cy="22"
-                    r="4.5"
-                    fill={isHit ? '#34d399' : '#ffffff'}
-                    initial={{ cx: 6, opacity: 0 }}
-                    animate={{ cx: 76, opacity: [0, 1, 1, 0] }}
-                    transition={{
-                      duration: busDurationSec * 0.85,
-                      ease: [0.22, 1, 0.36, 1],
-                    }}
-                  />
-                  <polygon
-                    points="84,22 74,16 74,28"
-                    fill={isHit ? '#10b981' : '#fafafa'}
-                  />
-                </>
-              )}
-            </svg>
-            <div className="flex items-center gap-1 lg:hidden">
-              <ArrowRight
-                className={cn(
-                  'size-4 rotate-90',
-                  busCacheToCpuActive
-                    ? isHit
-                      ? 'text-emerald-400'
-                      : 'text-foreground'
-                    : 'text-muted-foreground/40'
+                {busCpuToCacheActive && (
+                  <>
+                    <motion.line
+                      key={`bus2-req-line-${busKey}`}
+                      x1="84"
+                      y1="13"
+                      x2="10"
+                      y2="13"
+                      stroke="#38bdf8"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      initial={{ pathLength: 0, opacity: 0.5 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{
+                        duration: lookupPulseDurationSec,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <motion.circle
+                      key={`bus2-req-dot-${busKey}`}
+                      cy="13"
+                      r="3.8"
+                      fill="#7dd3fc"
+                      initial={{ cx: 82, opacity: 0 }}
+                      animate={{ cx: 12, opacity: [0, 1, 1, 0] }}
+                      transition={{
+                        duration: lookupPulseDurationSec,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <polygon points="4,13 13,8.5 13,17.5" fill="#38bdf8" />
+                  </>
                 )}
-              />
+
+                {/* Bottom Track: Cache -> CPU Data Return (pointing right) */}
+                <line
+                  x1="4"
+                  y1="31"
+                  x2="78"
+                  y2="31"
+                  className="stroke-border"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+                <polygon
+                  points="84,31 75,26.5 75,35.5"
+                  className="fill-muted-foreground/35"
+                />
+
+                {busCacheToCpuActive && (
+                  <>
+                    <motion.line
+                      key={`bus2-line-${busKey}-${phase}`}
+                      x1="4"
+                      y1="31"
+                      x2="78"
+                      y2="31"
+                      stroke={isHit ? '#10b981' : '#fafafa'}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      initial={{ pathLength: 0, opacity: 0.5 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{
+                        duration: busDurationSec * 0.85,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <motion.circle
+                      key={`bus2-dot-${busKey}-${phase}`}
+                      cy="31"
+                      r="3.8"
+                      fill={isHit ? '#34d399' : '#ffffff'}
+                      initial={{ cx: 6, opacity: 0 }}
+                      animate={{ cx: 76, opacity: [0, 1, 1, 0] }}
+                      transition={{
+                        duration: busDurationSec * 0.85,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <polygon
+                      points="84,31 75,26.5 75,35.5"
+                      fill={isHit ? '#10b981' : '#fafafa'}
+                    />
+                  </>
+                )}
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 88 44"
+                className="hidden h-11 w-full overflow-visible lg:block"
+                aria-label="Cache to CPU data bus"
+              >
+                <line
+                  x1="4"
+                  y1="22"
+                  x2="78"
+                  y2="22"
+                  className="stroke-border"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <polygon points="84,22 74,16 74,28" className="fill-muted-foreground/35" />
+
+                {busCacheToCpuActive && (
+                  <>
+                    <motion.line
+                      key={`bus2-line-${busKey}-${phase}`}
+                      x1="4"
+                      y1="22"
+                      x2="78"
+                      y2="22"
+                      stroke={isHit ? '#10b981' : '#fafafa'}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      initial={{ pathLength: 0, opacity: 0.5 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{
+                        duration: busDurationSec * 0.85,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <motion.circle
+                      key={`bus2-dot-${busKey}-${phase}`}
+                      cy="22"
+                      r="4.5"
+                      fill={isHit ? '#34d399' : '#ffffff'}
+                      initial={{ cx: 6, opacity: 0 }}
+                      animate={{ cx: 76, opacity: [0, 1, 1, 0] }}
+                      transition={{
+                        duration: busDurationSec * 0.85,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <polygon
+                      points="84,22 74,16 74,28"
+                      fill={isHit ? '#10b981' : '#fafafa'}
+                    />
+                  </>
+                )}
+              </svg>
+            )}
+
+            <div className="flex items-center gap-1 lg:hidden">
+              {busCpuToCacheActive ? (
+                <ArrowLeft className="size-4 rotate-90 text-sky-400" />
+              ) : (
+                <ArrowRight
+                  className={cn(
+                    'size-4 rotate-90',
+                    busCacheToCpuActive
+                      ? isHit
+                        ? 'text-emerald-400'
+                        : 'text-foreground'
+                      : 'text-muted-foreground/40'
+                  )}
+                />
+              )}
             </div>
+
             <span
               className={cn(
                 'font-mono text-[10px] whitespace-nowrap',
-                busCacheToCpuActive
-                  ? isHit
-                    ? 'font-medium text-emerald-400'
-                    : 'font-medium text-foreground'
-                  : 'text-muted-foreground/50'
+                busCpuToCacheActive
+                  ? 'font-medium text-sky-400'
+                  : isVerdictPhase
+                    ? isHit
+                      ? 'font-medium text-emerald-400'
+                      : 'font-medium text-red-400'
+                    : busCacheToCpuActive
+                      ? isHit
+                        ? 'font-medium text-emerald-400'
+                        : 'font-medium text-foreground'
+                      : 'text-muted-foreground/50'
               )}
             >
               {isIdle
                 ? 'Idle'
-                : isHit
-                  ? `Hit (${config.cacheTime}ns)`
-                  : !isLoadThrough
-                    ? 'Step 2'
-                    : 'Bypassed'}
+                : busCpuToCacheActive
+                  ? `← Req B${currentBlock}`
+                  : isVerdictPhase
+                    ? isHit
+                      ? 'Hit Found'
+                      : 'Cache Miss'
+                    : isHit
+                      ? `Hit (${config.cacheTime}ns)`
+                      : !isLoadThrough
+                        ? 'Step 2'
+                        : 'Bypassed'}
             </span>
           </div>
 
           {/* Station 3: CPU */}
           <div
             className={cn(
-              'rounded-lg border bg-card p-3 transition-colors duration-300',
-              isHit
-                ? 'border-emerald-500/45'
-                : isMiss && (isLoadThrough ? phase !== 'evict' : phase === 'deliver')
-                  ? 'border-foreground/30'
-                  : 'border-border'
+              'rounded-lg border bg-card p-3 transition-colors duration-200',
+              isLookupPhase
+                ? 'border-sky-500/55 bg-sky-500/[0.04]'
+                : isVerdictPhase && isHit
+                  ? 'border-emerald-500/50'
+                  : isVerdictPhase && isMiss
+                    ? 'border-red-500/55'
+                    : isHit
+                      ? 'border-emerald-500/45'
+                      : isMiss &&
+                          (isLoadThrough
+                            ? phase === 'transfer' || phase === 'deliver'
+                            : phase === 'deliver')
+                        ? 'border-foreground/30'
+                        : 'border-border'
             )}
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold">
-                <Cpu className="size-3.5 text-muted-foreground" />
+                <Cpu
+                  className={cn(
+                    'size-3.5 transition-colors',
+                    isLookupPhase
+                      ? 'text-sky-400'
+                      : isVerdictPhase && isMiss
+                        ? 'text-red-400'
+                        : isHit && !isLookupPhase
+                          ? 'text-emerald-400'
+                          : 'text-muted-foreground'
+                  )}
+                />
                 CPU Core
               </span>
               <Badge
                 variant={
                   isIdle
                     ? 'secondary'
-                    : isHit || (isLoadThrough && phase !== 'evict')
-                      ? 'hit'
-                      : !isLoadThrough && phase !== 'deliver'
-                        ? 'evict'
-                        : 'outline'
+                    : isLookupPhase
+                      ? 'lookup'
+                      : isVerdictPhase
+                        ? isHit
+                          ? 'hit'
+                          : 'miss'
+                        : isHit ||
+                            (isLoadThrough &&
+                              (phase === 'transfer' || phase === 'deliver'))
+                          ? 'hit'
+                          : !isLoadThrough && phase !== 'deliver'
+                            ? 'evict'
+                            : 'outline'
                 }
                 className="font-mono text-[9px]"
               >
                 {isIdle
                   ? 'IDLE'
-                  : isHit
-                    ? 'HIT'
-                    : isLoadThrough
-                      ? phase === 'evict'
-                        ? 'FETCH'
-                        : 'DIRECT'
-                      : phase === 'deliver'
-                        ? 'READY'
-                        : 'STALL'}
+                  : isLookupPhase
+                    ? 'LOOKUP'
+                    : isVerdictPhase
+                      ? isHit
+                        ? 'HIT'
+                        : 'MISS'
+                      : isHit
+                        ? 'HIT'
+                        : isLoadThrough
+                          ? phase === 'evict'
+                            ? 'FETCH'
+                            : 'DIRECT'
+                          : phase === 'deliver'
+                            ? 'READY'
+                            : 'STALL'}
               </Badge>
             </div>
 
             <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
-              <div className="flex items-center justify-between rounded border bg-background/60 px-2 py-1">
-                <span className="text-muted-foreground">{isIdle ? 'Next' : 'Req'}</span>
-                <span className="font-semibold">Block {currentBlock}</span>
+              <div
+                className={cn(
+                  'flex items-center justify-between rounded border px-2 py-1 transition-colors',
+                  isLookupPhase
+                    ? 'border-sky-500/35 bg-sky-500/10'
+                    : 'bg-background/60'
+                )}
+              >
+                <span className="text-muted-foreground">
+                  {isIdle ? 'Next' : isLookupPhase ? 'Find' : 'Req'}
+                </span>
+                <span
+                  className={cn(
+                    'font-semibold',
+                    isLookupPhase && 'text-sky-300'
+                  )}
+                >
+                  Block {currentBlock}
+                </span>
               </div>
               <div className="flex items-center justify-between rounded border bg-background/60 px-2 py-1">
                 <span className="text-muted-foreground">Words</span>
@@ -755,6 +1308,7 @@ export function MemoryTransferStage({
   viewFilter,
   config,
   isAnimatedMode,
+  showLookupAnimation,
   speedMultiplier,
 }: MemoryTransferStageProps) {
   if (lruResult.steps.length === 0 || mruResult.steps.length === 0) return null;
@@ -776,7 +1330,8 @@ export function MemoryTransferStage({
               {isAnimatedMode ? 'Memory Transfer Stage & Cache State' : 'Final Cache Memory Snapshot'}
             </CardTitle>
             <CardDescription className="mt-1">
-              Main Memory → Fully Associative Cache → CPU ·{' '}
+              Main Memory → Fully Associative Cache{' '}
+              {showLookupAnimation && isAnimatedMode ? '↔' : '→'} CPU ·{' '}
               {activeStepIndex < 0
                 ? `Step 0 of ${lruResult.steps.length} (Empty Cache)`
                 : `Step ${activeStepIndex + 1} of ${lruResult.steps.length}`}
@@ -809,6 +1364,7 @@ export function MemoryTransferStage({
             firstBlock={firstBlock}
             config={config}
             isAnimatedMode={isAnimatedMode}
+            showLookupAnimation={showLookupAnimation}
             speedMultiplier={speedMultiplier}
           />
         )}
@@ -821,6 +1377,7 @@ export function MemoryTransferStage({
             firstBlock={firstBlock}
             config={config}
             isAnimatedMode={isAnimatedMode}
+            showLookupAnimation={showLookupAnimation}
             speedMultiplier={speedMultiplier}
           />
         )}

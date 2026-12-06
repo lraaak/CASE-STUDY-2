@@ -13,6 +13,7 @@ const badgeVariants = cva(
         hit: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400',
         miss: 'border-red-500/25 bg-red-500/10 text-red-400',
         evict: 'border-amber-500/25 bg-amber-500/10 text-amber-400',
+        lookup: 'border-sky-500/30 bg-sky-500/15 text-sky-400',
       },
     },
     defaultVariants: {
