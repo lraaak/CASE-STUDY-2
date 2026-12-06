@@ -77,21 +77,23 @@ describe('Built-in Test Case Generators', () => {
   });
 });
 
-describe('Timing & Formula Calculations (GEMINI.md spec)', () => {
-  it('computes Non-load-through penalty, Total Time, and AMAT accurately', () => {
+describe('Timing & Formula Calculations (CSARCH2 lecture slides)', () => {
+  it('computes Non-load-through penalty, AMAT, and Total Time accurately', () => {
     // B = 16, t_c = 1, t_m = 10 -> MP = 2(1) + 16(10) = 162 ns
     const stats = calculateStats(4, 12, 16, 1, 10, 'non-load-through');
     expect(stats.missPenalty).toBe(162);
-    expect(stats.totalAccessTime).toBe(4 * 1 + 12 * 162); // 1948 ns
-    expect(stats.amat).toBeCloseTo(1948 / 16, 6); // 121.75 ns
+    expect(stats.amat).toBeCloseTo((4 / 16) * 1 + (12 / 16) * 162, 6); // 121.75 ns
+    // Total = 4*16*1 + 12*16*(10+1) + 12*1 = 64 + 2112 + 12 = 2188 ns
+    expect(stats.totalAccessTime).toBe(2188);
   });
 
-  it('computes Load-through penalty, Total Time, and AMAT accurately', () => {
+  it('computes Load-through penalty, AMAT, and Total Time accurately', () => {
     // B = 16, t_c = 1, t_m = 10 -> MP = 1 + 10 = 11 ns
     const stats = calculateStats(4, 12, 16, 1, 10, 'load-through');
     expect(stats.missPenalty).toBe(11);
-    expect(stats.totalAccessTime).toBe(4 * 1 + 12 * 11); // 136 ns
-    expect(stats.amat).toBeCloseTo(136 / 16, 6); // 8.5 ns
+    expect(stats.amat).toBeCloseTo((4 / 16) * 1 + (12 / 16) * 11, 6); // 8.5 ns
+    // Total = 4*16*1 + 12*(1 + 10 + 15*1) = 64 + 312 = 376 ns
+    expect(stats.totalAccessTime).toBe(376);
   });
 });
 
@@ -104,6 +106,32 @@ describe('Fully Associative LRU vs MRU Simulation', () => {
     memoryTime: 10,
   };
 
+  it('matches CSARCH2 Replacement Algorithm Slides 16 & 19 verbatim', () => {
+    const slideConfig: SimulationConfig = {
+      blockSize: 2,
+      cacheBlocks: 4,
+      readPolicy: 'non-load-through',
+      cacheTime: 1,
+      memoryTime: 10,
+    };
+    const slideSeq = [1, 7, 5, 0, 2, 1, 5, 6, 5, 2, 2, 0];
+
+    const lru = simulateFullyAssociative(slideSeq, slideConfig, 'LRU');
+    const mru = simulateFullyAssociative(slideSeq, slideConfig, 'MRU');
+
+    expect(lru.finalStats.hitCount).toBe(4);
+    expect(lru.finalStats.missCount).toBe(8);
+    expect(lru.finalStats.amat).toBeCloseTo(15, 6);
+    expect(lru.finalStats.totalAccessTime).toBe(192);
+    expect(lru.finalFrames.map((f) => f.blockAddress)).toEqual([2, 0, 5, 6]);
+
+    expect(mru.finalStats.hitCount).toBe(4);
+    expect(mru.finalStats.missCount).toBe(8);
+    expect(mru.finalStats.amat).toBeCloseTo(15, 6);
+    expect(mru.finalStats.totalAccessTime).toBe(192);
+    expect(mru.finalFrames.map((f) => f.blockAddress)).toEqual([1, 7, 5, 0]);
+  });
+
   it('simulates Sequential (n=4) correctly for LRU and MRU', () => {
     const seq = generateSequentialSequence(4);
     const lru = simulateFullyAssociative(seq, baseConfig, 'LRU');
@@ -114,14 +142,14 @@ describe('Fully Associative LRU vs MRU Simulation', () => {
     expect(lru.finalStats.missCount).toBe(16);
     expect(lru.finalFrames.map((f) => f.blockAddress)).toEqual([4, 5, 6, 7]);
     expect(lru.finalStats.amat).toBeCloseTo(162, 6);
-    expect(lru.finalStats.totalAccessTime).toBe(2592);
+    expect(lru.finalStats.totalAccessTime).toBe(2832);
 
     // MRU retains oldest blocks (0, 1, 2) and hits on the second pass
     expect(mru.finalStats.hitCount).toBe(4);
     expect(mru.finalStats.missCount).toBe(12);
     expect(mru.finalFrames.map((f) => f.blockAddress)).toEqual([0, 1, 6, 7]);
     expect(mru.finalStats.amat).toBeCloseTo(121.75, 6);
-    expect(mru.finalStats.totalAccessTime).toBe(1948);
+    expect(mru.finalStats.totalAccessTime).toBe(2188);
   });
 
   it('simulates Mid-Repeat (n=4) correctly for LRU and MRU', () => {

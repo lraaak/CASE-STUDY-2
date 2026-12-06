@@ -57,22 +57,29 @@ export function ComparisonMetrics({
     return `${val > 0 ? '+' : ''}${val.toFixed(2)}${suffix}`;
   };
 
-  const missPenaltyTex =
-    config.readPolicy === 'load-through'
-      ? `\\text{MP}_{\\text{load-through}} = t_c + t_m = ${config.cacheTime} + ${config.memoryTime} = ${lruStats.missPenalty}\\text{ ns}`
-      : `\\text{MP}_{\\text{non-load-through}} = t_c + (B \\times t_m) + t_c = 2(${config.cacheTime}) + (${config.blockSize} \\times ${config.memoryTime}) = ${lruStats.missPenalty}\\text{ ns}`;
+  const isLoadThrough = config.readPolicy === 'load-through';
+  const missPenaltyTex = isLoadThrough
+    ? `\\text{MP}_{\\text{LT}} = t_c + t_m = ${config.cacheTime} + ${config.memoryTime} = ${lruStats.missPenalty}\\text{ ns}`
+    : `\\text{MP}_{\\text{Non-LT}} = t_c + (B \\times t_m) + t_c = 2(${config.cacheTime}) + (${config.blockSize} \\times ${config.memoryTime}) = ${lruStats.missPenalty}\\text{ ns}`;
 
-  const lruTotalTex = `T_{\\text{LRU}} = (${lruStats.hitCount} \\times ${config.cacheTime}) + (${lruStats.missCount} \\times ${lruStats.missPenalty}) = ${lruStats.totalAccessTime.toFixed(2)}\\text{ ns}`;
-  const mruTotalTex = `T_{\\text{MRU}} = (${mruStats.hitCount} \\times ${config.cacheTime}) + (${mruStats.missCount} \\times ${mruStats.missPenalty}) = ${mruStats.totalAccessTime.toFixed(2)}\\text{ ns}`;
+  const totalFormulaTex = isLoadThrough
+    ? `T_{\\text{total}} = (N_{\\text{hit}} \\cdot B \\cdot t_c) + N_{\\text{miss}} \\cdot \\bigl(t_c + t_m + (B - 1)t_c\\bigr)`
+    : `T_{\\text{total}} = (N_{\\text{hit}} \\cdot B \\cdot t_c) + \\bigl(N_{\\text{miss}} \\cdot B \\cdot (t_m + t_c)\\bigr) + (N_{\\text{miss}} \\cdot t_c)`;
 
-  const lruAmatTex =
-    lruStats.totalAccesses > 0
-      ? `\\text{AMAT}_{\\text{LRU}} = \\frac{${lruStats.totalAccessTime.toFixed(2)}}{${lruStats.totalAccesses}} = ${lruStats.amat.toFixed(2)}\\text{ ns}`
-      : `\\text{AMAT}_{\\text{LRU}} = 0.00\\text{ ns}`;
-  const mruAmatTex =
-    mruStats.totalAccesses > 0
-      ? `\\text{AMAT}_{\\text{MRU}} = \\frac{${mruStats.totalAccessTime.toFixed(2)}}{${mruStats.totalAccesses}} = ${mruStats.amat.toFixed(2)}\\text{ ns}`
-      : `\\text{AMAT}_{\\text{MRU}} = 0.00\\text{ ns}`;
+  const buildTotalTex = (label: string, s: SimulationStats) =>
+    isLoadThrough
+      ? `T_{\\text{${label}}} = (${s.hitCount} \\cdot ${config.blockSize} \\cdot ${config.cacheTime}) + ${s.missCount}(${config.cacheTime} + ${config.memoryTime} + ${config.blockSize - 1} \\cdot ${config.cacheTime}) = ${s.totalAccessTime.toFixed(2)}\\text{ ns}`
+      : `T_{\\text{${label}}} = (${s.hitCount} \\cdot ${config.blockSize} \\cdot ${config.cacheTime}) + (${s.missCount} \\cdot ${config.blockSize} \\cdot ${config.memoryTime + config.cacheTime}) + (${s.missCount} \\cdot ${config.cacheTime}) = ${s.totalAccessTime.toFixed(2)}\\text{ ns}`;
+
+  const buildAmatTex = (label: string, s: SimulationStats) =>
+    s.totalAccesses > 0
+      ? `\\text{AMAT}_{\\text{${label}}} = \\left(\\frac{${s.hitCount}}{${s.totalAccesses}} \\times ${config.cacheTime}\\right) + \\left(\\frac{${s.missCount}}{${s.totalAccesses}} \\times ${s.missPenalty}\\right) = ${s.amat.toFixed(2)}\\text{ ns}`
+      : `\\text{AMAT}_{\\text{${label}}} = 0.00\\text{ ns}`;
+
+  const lruTotalTex = buildTotalTex('LRU', lruStats);
+  const mruTotalTex = buildTotalTex('MRU', mruStats);
+  const lruAmatTex = buildAmatTex('LRU', lruStats);
+  const mruAmatTex = buildAmatTex('MRU', mruStats);
 
   const rows: {
     index: number;
@@ -218,16 +225,16 @@ export function ComparisonMetrics({
 
                 <div className="space-y-1.5 rounded-md border bg-background/70 p-3">
                   <div className="text-[11px] font-medium text-muted-foreground">
-                    Hit / Miss Rate &amp; General Timing Formulas
+                    AMAT &amp; Total Memory Access Time Formulas
                   </div>
                   <MathTex
                     display
-                    tex={`\\text{Hit Rate} = \\frac{N_{\\text{hit}}}{N_{\\text{total}}} \\times 100\\%, \\quad \\text{Miss Rate} = \\frac{N_{\\text{miss}}}{N_{\\text{total}}} \\times 100\\%`}
+                    tex={`\\text{AMAT} = (h \\times t_c) + \\bigl((1 - h) \\times \\text{MP}\\bigr)`}
                     className="text-foreground"
                   />
                   <MathTex
                     display
-                    tex={`T_{\\text{total}} = (N_{\\text{hit}} \\times T_{\\text{hit}}) + (N_{\\text{miss}} \\times \\text{MP}), \\quad \\text{AMAT} = \\frac{T_{\\text{total}}}{N_{\\text{total}}}`}
+                    tex={totalFormulaTex}
                     className="text-foreground"
                   />
                 </div>

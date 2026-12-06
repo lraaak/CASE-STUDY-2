@@ -15,12 +15,14 @@ interface InternalFrame {
 }
 
 /**
- * Calculates cache performance metrics following the Machine 6 timing model:
+ * Calculates cache performance metrics following the CSARCH2 lecture model:
  * - Hit Time = t_c
  * - Miss Penalty (Non-load-through) = t_c + (B * t_m) + t_c = 2*t_c + (B * t_m)
  * - Miss Penalty (Load-through)     = t_c + t_m
- * - Total Memory Access Time        = (N_hit * Time_hit) + (N_miss * Miss_Penalty)
- * - AMAT                            = Total Memory Access Time / N_total
+ * - AMAT                            = (h * t_c) + ((1 - h) * MP)
+ * - Total Memory Access Time:
+ *     Non-load-through: (N_hit * B * t_c) + (N_miss * B * (t_m + t_c)) + (N_miss * t_c)
+ *     Load-through    : (N_hit * B * t_c) + (N_miss * (t_c + t_m + (B - 1) * t_c))
  */
 export function calculateStats(
   hitCount: number,
@@ -37,10 +39,21 @@ export function calculateStats(
       ? cacheTime + memoryTime
       : 2 * cacheTime + blockSize * memoryTime;
 
-  const hitRate = totalAccesses > 0 ? (hitCount / totalAccesses) * 100 : 0;
-  const missRate = totalAccesses > 0 ? (missCount / totalAccesses) * 100 : 0;
-  const totalAccessTime = hitCount * hitTime + missCount * missPenalty;
-  const amat = totalAccesses > 0 ? totalAccessTime / totalAccesses : 0;
+  const hitFraction = totalAccesses > 0 ? hitCount / totalAccesses : 0;
+  const missFraction = totalAccesses > 0 ? missCount / totalAccesses : 0;
+  const hitRate = hitFraction * 100;
+  const missRate = missFraction * 100;
+
+  const amat =
+    totalAccesses > 0 ? hitFraction * hitTime + missFraction * missPenalty : 0;
+
+  const totalAccessTime =
+    readPolicy === 'load-through'
+      ? hitCount * blockSize * cacheTime +
+        missCount * (cacheTime + memoryTime + (blockSize - 1) * cacheTime)
+      : hitCount * blockSize * cacheTime +
+        missCount * blockSize * (memoryTime + cacheTime) +
+        missCount * cacheTime;
 
   return {
     totalAccesses,

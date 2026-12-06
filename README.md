@@ -26,11 +26,14 @@
 ### Timing & Statistical Formulas
 
 - **Hit Time:** $T_{\text{hit}} = t_c$
-- **Miss Penalty (Non-load-through):** $\text{MP} = 2t_c + (B \times t_m)$
+- **Miss Penalty (Non-load-through):** $\text{MP} = t_c + (B \times t_m) + t_c = 2t_c + (B \times t_m)$
 - **Miss Penalty (Load-through):** $\text{MP} = t_c + t_m$
-- **Hit Rate / Miss Rate:** $\text{Hit Rate} = \frac{N_{\text{hit}}}{N_{\text{total}}} \times 100\%$, $\text{Miss Rate} = \frac{N_{\text{miss}}}{N_{\text{total}}} \times 100\%$
-- **Total Memory Access Time:** $T_{\text{total}} = (N_{\text{hit}} \times T_{\text{hit}}) + (N_{\text{miss}} \times \text{MP})$
-- **Average Memory Access Time (AMAT):** $\text{AMAT} = \frac{T_{\text{total}}}{N_{\text{total}}}$
+- **Hit Rate / Miss Rate:** $h = \frac{N_{\text{hit}}}{N_{\text{total}}}$, $1 - h = \frac{N_{\text{miss}}}{N_{\text{total}}}$
+- **Average Memory Access Time (AMAT):** $\text{AMAT} = (h \times t_c) + \bigl((1 - h) \times \text{MP}\bigr)$
+- **Total Memory Access Time (Non-load-through):**
+  $$T_{\text{total}} = (N_{\text{hit}} \times B \times t_c) + \bigl(N_{\text{miss}} \times B \times (t_m + t_c)\bigr) + (N_{\text{miss}} \times t_c)$$
+- **Total Memory Access Time (Load-through):**
+  $$T_{\text{total}} = (N_{\text{hit}} \times B \times t_c) + N_{\text{miss}} \times \bigl(t_c + t_m + (B - 1)t_c\bigr)$$
 
 ---
 
