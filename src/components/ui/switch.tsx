@@ -24,8 +24,10 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
           }
         }}
         className={cn(
-          'peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent shadow-xs transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
-          checked ? 'bg-sky-500' : 'bg-input',
+          'peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+          checked
+            ? 'border-foreground bg-foreground'
+            : 'border-border bg-secondary',
           className
         )}
         {...props}
@@ -33,8 +35,10 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <span
           data-state={checked ? 'checked' : 'unchecked'}
           className={cn(
-            'pointer-events-none block size-4 rounded-full bg-white shadow-sm ring-0 transition-transform',
-            checked ? 'translate-x-4' : 'translate-x-0.5'
+            'pointer-events-none block size-3.5 rounded-full transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
+            checked
+              ? 'translate-x-[17px] bg-background'
+              : 'translate-x-[2px] bg-muted-foreground'
           )}
         />
       </button>

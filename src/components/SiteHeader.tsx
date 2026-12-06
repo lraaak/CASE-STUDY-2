@@ -1,6 +1,5 @@
-import { PanelLeft, ChevronRight } from 'lucide-react';
+import { PanelLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ViewFilter } from '@/engine/types';
 
@@ -16,23 +15,26 @@ export function SiteHeader({
   onToggleSidebar,
 }: SiteHeaderProps) {
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b bg-background/95 px-4 backdrop-blur-sm lg:px-6">
-      <div className="flex items-center gap-2">
+    <header className="sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-border bg-background/95 px-4 backdrop-blur-sm lg:px-6">
+      <div className="flex items-center gap-3">
         <Button
           variant="ghost"
           size="icon"
           onClick={onToggleSidebar}
           aria-label="Toggle sidebar"
-          className="-ml-1"
+          className="-ml-1.5"
         >
           <PanelLeft className="size-4" />
         </Button>
-        <Separator orientation="vertical" className="mr-1 h-4" />
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm">
-          <span className="hidden text-muted-foreground sm:inline">Machine 6</span>
-          <ChevronRight className="hidden size-3.5 text-muted-foreground sm:inline" />
-          <span className="font-medium text-foreground">FA + LRU vs. FA + MRU</span>
-        </nav>
+        <div className="h-4 w-px bg-border" />
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="text-sm font-semibold tracking-[-0.02em] text-foreground">
+            Fully Associative Cache
+          </h1>
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            LRU vs. MRU Replacement
+          </span>
+        </div>
       </div>
 
       <Tabs

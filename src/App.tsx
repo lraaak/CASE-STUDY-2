@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SequencePlaybackBar } from '@/components/SequencePlaybackBar';
-import {
-  MemoryTransferStage,
-  estimateStepDurationMs,
-} from '@/components/MemoryTransferStage';
+import { MemoryTransferStage } from '@/components/MemoryTransferStage';
 import { ComparisonMetrics } from '@/components/ComparisonMetrics';
 import { TraceLogPanel } from '@/components/TraceLogPanel';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  buildMicroSteps,
+  getMicroStepDelayMs,
+  getVisibleMicroStepCount,
+} from '@/engine/animationSteps';
 import { calculateStats, simulateFullyAssociative } from '@/engine/simulator';
 import {
   generateMidRepeatSequence,
@@ -34,6 +37,8 @@ const DEFAULT_CACHE_BLOCKS = 4;
 const DEFAULT_CACHE_TIME = 1;
 const DEFAULT_MEMORY_TIME = 10;
 
+type PlayMode = 'paused' | 'single-access' | 'continuous';
+
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -52,8 +57,10 @@ export default function App() {
   );
 
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [subStepIndex, setSubStepIndex] = useState(0);
+  const [playMode, setPlayMode] = useState<PlayMode>('paused');
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
+  const isPlaying = playMode !== 'paused';
 
   const parsedBlockSize = Number(blockSizeInput);
   const parsedCacheBlocks = Number(cacheBlocksInput);
@@ -113,19 +120,22 @@ export default function App() {
       if (activeTestCase === 'sequential') {
         setSequenceText(generateSequentialSequence(num).join(', '));
         setCurrentStepIndex(-1);
-        setIsPlaying(false);
+        setSubStepIndex(0);
+        setPlayMode('paused');
       } else if (activeTestCase === 'mid-repeat') {
         setSequenceText(generateMidRepeatSequence(num).join(', '));
         setCurrentStepIndex(-1);
-        setIsPlaying(false);
+        setSubStepIndex(0);
+        setPlayMode('paused');
       }
     }
   };
 
   const handleSelectPreset = (preset: 'sequential' | 'mid-repeat' | 'random') => {
     setActiveTestCase(preset);
-    setIsPlaying(false);
+    setPlayMode('paused');
     setCurrentStepIndex(-1);
+    setSubStepIndex(0);
 
     const n = cacheBlocksValidation.valid ? parsedCacheBlocks : effectiveConfig.cacheBlocks;
     if (preset === 'sequential') {
@@ -140,8 +150,9 @@ export default function App() {
   const handleSequenceTextChange = (text: string) => {
     setActiveTestCase('custom');
     setSequenceText(text);
-    setIsPlaying(false);
+    setPlayMode('paused');
     setCurrentStepIndex(-1);
+    setSubStepIndex(0);
   };
 
   const { lruResult, mruResult } = useMemo(() => {
@@ -166,80 +177,185 @@ export default function App() {
   const safeStepIndex =
     totalSteps > 0 ? Math.max(-1, Math.min(currentStepIndex, totalSteps - 1)) : -1;
 
-  // Step-aware unhurried timer so every miss transfer, eviction, and 2-step bus animation is clearly visible
-  useEffect(() => {
-    if (!isPlaying || executionMode !== 'animated' || totalSteps === 0) return;
+  const currentLruMicroSteps = useMemo(
+    () =>
+      safeStepIndex >= 0 && lruResult?.steps[safeStepIndex]
+        ? buildMicroSteps(
+            lruResult.steps[safeStepIndex],
+            effectiveConfig,
+            showLookupAnimation
+          )
+        : [],
+    [safeStepIndex, lruResult, effectiveConfig, showLookupAnimation]
+  );
 
-    if (safeStepIndex >= totalSteps - 1) {
-      setIsPlaying(false);
+  const currentMruMicroSteps = useMemo(
+    () =>
+      safeStepIndex >= 0 && mruResult?.steps[safeStepIndex]
+        ? buildMicroSteps(
+            mruResult.steps[safeStepIndex],
+            effectiveConfig,
+            showLookupAnimation
+          )
+        : [],
+    [safeStepIndex, mruResult, effectiveConfig, showLookupAnimation]
+  );
+
+  const maxSubSteps = Math.max(
+    viewFilter !== 'mru' ? currentLruMicroSteps.length : 0,
+    viewFilter !== 'lru' ? currentMruMicroSteps.length : 0
+  );
+  const safeSubStepIndex =
+    maxSubSteps > 0 ? Math.max(0, Math.min(subStepIndex, maxSubSteps - 1)) : 0;
+
+  const currentMicroStepLabel =
+    safeStepIndex >= 0
+      ? (viewFilter === 'mru'
+          ? currentMruMicroSteps[safeSubStepIndex]
+          : currentLruMicroSteps[safeSubStepIndex] ??
+            currentMruMicroSteps[safeSubStepIndex]
+        )?.label ?? null
+      : null;
+
+  // Unified micro-step timer: drives both continuous Play and single-access double-arrow auto-runs
+  // with instant 0ms Pause and instant 0ms Play/Resume.
+  useEffect(() => {
+    if (playMode === 'paused' || executionMode !== 'animated' || totalSteps === 0) {
       return;
     }
 
-    const lruCur = safeStepIndex >= 0 ? lruResult?.steps[safeStepIndex] : null;
-    const mruCur = safeStepIndex >= 0 ? mruResult?.steps[safeStepIndex] : null;
-
-    const visibleDurations: number[] = [];
-    if (viewFilter !== 'mru' && lruCur) {
-      visibleDurations.push(
-        estimateStepDurationMs(lruCur, effectiveConfig, showLookupAnimation)
-      );
-    }
-    if (viewFilter !== 'lru' && mruCur) {
-      visibleDurations.push(
-        estimateStepDurationMs(mruCur, effectiveConfig, showLookupAnimation)
-      );
+    if (safeStepIndex < 0) {
+      setCurrentStepIndex(0);
+      setSubStepIndex(0);
+      return;
     }
 
-    const baseDurationMs =
-      safeStepIndex < 0
-        ? 120
-        : visibleDurations.length > 0
-          ? Math.max(...visibleDurations)
-          : 1350;
+    if (safeSubStepIndex >= maxSubSteps - 1) {
+      if (playMode === 'single-access' || safeStepIndex >= totalSteps - 1) {
+        setPlayMode('paused');
+        return;
+      }
+    }
 
-    const delayMs =
-      safeStepIndex < 0
-        ? 120
-        : Math.max(650, Math.round(baseDurationMs / speedMultiplier));
+    const delayMs = getMicroStepDelayMs(
+      currentLruMicroSteps,
+      currentMruMicroSteps,
+      safeSubStepIndex,
+      viewFilter,
+      speedMultiplier
+    );
+
     const timer = window.setTimeout(() => {
-      setCurrentStepIndex((prev) => Math.min(prev + 1, totalSteps - 1));
+      if (safeSubStepIndex < maxSubSteps - 1) {
+        setSubStepIndex(safeSubStepIndex + 1);
+      } else if (playMode === 'continuous' && safeStepIndex < totalSteps - 1) {
+        setCurrentStepIndex(safeStepIndex + 1);
+        setSubStepIndex(0);
+      }
     }, delayMs);
 
     return () => window.clearTimeout(timer);
   }, [
-    isPlaying,
+    playMode,
     executionMode,
     safeStepIndex,
+    safeSubStepIndex,
+    maxSubSteps,
     totalSteps,
     speedMultiplier,
-    effectiveConfig,
-    showLookupAnimation,
-    lruResult,
-    mruResult,
+    currentLruMicroSteps,
+    currentMruMicroSteps,
     viewFilter,
   ]);
 
   const handlePlayPause = useCallback(() => {
     if (totalSteps === 0) return;
-    if (isPlaying) {
-      setIsPlaying(false);
-    } else {
-      if (safeStepIndex >= totalSteps - 1 || safeStepIndex < 0) {
-        setCurrentStepIndex(0);
-      }
-      setIsPlaying(true);
+    if (playMode !== 'paused') {
+      setPlayMode('paused');
+      return;
     }
-  }, [isPlaying, safeStepIndex, totalSteps]);
 
-  const handleStepBack = useCallback(() => {
-    setIsPlaying(false);
-    setCurrentStepIndex((prev) => Math.max(-1, prev - 1));
-  }, []);
+    if (
+      safeStepIndex < 0 ||
+      (safeStepIndex >= totalSteps - 1 && safeSubStepIndex >= maxSubSteps - 1)
+    ) {
+      setCurrentStepIndex(0);
+      setSubStepIndex(0);
+      setPlayMode('continuous');
+    } else if (safeSubStepIndex < maxSubSteps - 1) {
+      setSubStepIndex(safeSubStepIndex + 1);
+      setPlayMode('continuous');
+    } else if (safeStepIndex < totalSteps - 1) {
+      setCurrentStepIndex(safeStepIndex + 1);
+      setSubStepIndex(0);
+      setPlayMode('continuous');
+    }
+  }, [playMode, safeStepIndex, safeSubStepIndex, maxSubSteps, totalSteps]);
 
-  const handleStepForward = useCallback(() => {
-    setIsPlaying(false);
-    setCurrentStepIndex((prev) => Math.min(Math.max(-1, totalSteps - 1), prev + 1));
-  }, [totalSteps]);
+  const handleMicroStepForward = useCallback(() => {
+    setPlayMode('paused');
+    if (totalSteps === 0) return;
+
+    if (safeStepIndex < 0) {
+      setCurrentStepIndex(0);
+      setSubStepIndex(0);
+    } else if (safeSubStepIndex < maxSubSteps - 1) {
+      setSubStepIndex(safeSubStepIndex + 1);
+    } else if (safeStepIndex < totalSteps - 1) {
+      setCurrentStepIndex(safeStepIndex + 1);
+      setSubStepIndex(0);
+    }
+  }, [totalSteps, safeStepIndex, safeSubStepIndex, maxSubSteps]);
+
+  const handleMicroStepBack = useCallback(() => {
+    setPlayMode('paused');
+    if (safeStepIndex < 0) return;
+
+    if (safeSubStepIndex > 0) {
+      setSubStepIndex(safeSubStepIndex - 1);
+    } else if (safeStepIndex > 0) {
+      const prevIdx = safeStepIndex - 1;
+      const prevCount = getVisibleMicroStepCount(
+        lruResult?.steps[prevIdx] ?? null,
+        mruResult?.steps[prevIdx] ?? null,
+        viewFilter,
+        effectiveConfig,
+        showLookupAnimation
+      );
+      setCurrentStepIndex(prevIdx);
+      setSubStepIndex(Math.max(0, prevCount - 1));
+    } else {
+      setCurrentStepIndex(-1);
+      setSubStepIndex(0);
+    }
+  }, [
+    safeStepIndex,
+    safeSubStepIndex,
+    lruResult,
+    mruResult,
+    viewFilter,
+    effectiveConfig,
+    showLookupAnimation,
+  ]);
+
+  const handleAccessStepForward = useCallback(() => {
+    if (totalSteps === 0 || safeStepIndex >= totalSteps - 1) return;
+    setCurrentStepIndex(safeStepIndex + 1);
+    setSubStepIndex(0);
+    setPlayMode('single-access');
+  }, [totalSteps, safeStepIndex]);
+
+  const handleAccessStepBack = useCallback(() => {
+    if (safeStepIndex <= 0) {
+      setCurrentStepIndex(-1);
+      setSubStepIndex(0);
+      setPlayMode('paused');
+      return;
+    }
+    setCurrentStepIndex(safeStepIndex - 1);
+    setSubStepIndex(0);
+    setPlayMode('single-access');
+  }, [safeStepIndex]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -259,26 +375,43 @@ export default function App() {
         handlePlayPause();
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        handleStepForward();
+        if (event.shiftKey) {
+          handleAccessStepForward();
+        } else {
+          handleMicroStepForward();
+        }
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        handleStepBack();
+        if (event.shiftKey) {
+          handleAccessStepBack();
+        } else {
+          handleMicroStepBack();
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [executionMode, totalSteps, handlePlayPause, handleStepForward, handleStepBack]);
+  }, [
+    executionMode,
+    totalSteps,
+    handlePlayPause,
+    handleMicroStepForward,
+    handleMicroStepBack,
+    handleAccessStepForward,
+    handleAccessStepBack,
+  ]);
 
   const handleExecutionModeChange = (mode: ExecutionMode) => {
     setExecutionMode(mode);
-    if (mode === 'final') setIsPlaying(false);
+    if (mode === 'final') setPlayMode('paused');
   };
 
   const handleJumpToStep = (index: number) => {
     setExecutionMode('animated');
-    setIsPlaying(false);
     setCurrentStepIndex(index);
+    setSubStepIndex(0);
+    setPlayMode('single-access');
   };
 
   const displayIndex =
@@ -315,124 +448,155 @@ export default function App() {
         : activeMruStep?.cumulativeStats ?? mruResult?.finalStats ?? null;
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground">
-      <AppSidebar
-        open={sidebarOpen}
-        onCloseMobile={() => setSidebarOpen(false)}
-        activeTestCase={activeTestCase}
-        blockSizeInput={blockSizeInput}
-        cacheBlocksInput={cacheBlocksInput}
-        cacheTimeInput={cacheTimeInput}
-        memoryTimeInput={memoryTimeInput}
-        readPolicy={readPolicy}
-        executionMode={executionMode}
-        showLookupAnimation={showLookupAnimation}
-        blockSizeError={blockSizeValidation.error}
-        cacheBlocksError={cacheBlocksValidation.error}
-        timingError={timingError}
-        effectiveBlockSize={effectiveConfig.blockSize}
-        effectiveCacheBlocks={effectiveConfig.cacheBlocks}
-        effectiveCacheTime={effectiveConfig.cacheTime}
-        effectiveMemoryTime={effectiveConfig.memoryTime}
-        onBlockSizeChange={setBlockSizeInput}
-        onCacheBlocksChange={handleCacheBlocksChange}
-        onCacheTimeChange={setCacheTimeInput}
-        onMemoryTimeChange={setMemoryTimeInput}
-        onReadPolicyChange={setReadPolicy}
-        onExecutionModeChange={handleExecutionModeChange}
-        onShowLookupAnimationChange={setShowLookupAnimation}
-        onSelectPreset={handleSelectPreset}
-      />
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <SiteHeader
-          viewFilter={viewFilter}
-          onViewFilterChange={setViewFilter}
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-screen w-full bg-background text-foreground">
+        <AppSidebar
+          open={sidebarOpen}
+          onCloseMobile={() => setSidebarOpen(false)}
+          activeTestCase={activeTestCase}
+          blockSizeInput={blockSizeInput}
+          cacheBlocksInput={cacheBlocksInput}
+          cacheTimeInput={cacheTimeInput}
+          memoryTimeInput={memoryTimeInput}
+          readPolicy={readPolicy}
+          executionMode={executionMode}
+          showLookupAnimation={showLookupAnimation}
+          blockSizeError={blockSizeValidation.error}
+          cacheBlocksError={cacheBlocksValidation.error}
+          timingError={timingError}
+          effectiveBlockSize={effectiveConfig.blockSize}
+          effectiveCacheBlocks={effectiveConfig.cacheBlocks}
+          effectiveCacheTime={effectiveConfig.cacheTime}
+          effectiveMemoryTime={effectiveConfig.memoryTime}
+          onBlockSizeChange={setBlockSizeInput}
+          onCacheBlocksChange={handleCacheBlocksChange}
+          onCacheTimeChange={setCacheTimeInput}
+          onMemoryTimeChange={setMemoryTimeInput}
+          onReadPolicyChange={setReadPolicy}
+          onExecutionModeChange={handleExecutionModeChange}
+          onShowLookupAnimationChange={setShowLookupAnimation}
+          onSelectPreset={handleSelectPreset}
         />
 
-        <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 p-4 lg:p-6">
-          {/* 1. Compact Playback & Sequence Strip */}
-          <SequencePlaybackBar
-            sequenceText={sequenceText}
-            sequenceError={sequenceValidation.error}
-            sequence={sequenceValidation.sequence}
-            isAnimatedMode={executionMode === 'animated'}
-            totalSteps={totalSteps}
-            currentStepIndex={safeStepIndex}
-            isPlaying={isPlaying}
-            speedMultiplier={speedMultiplier}
-            lruStep={activeLruStep}
-            lruResult={lruResult}
-            mruResult={mruResult}
-            onSequenceTextChange={handleSequenceTextChange}
-            onPlayPause={handlePlayPause}
-            onStepBack={handleStepBack}
-            onStepForward={handleStepForward}
-            onReset={() => {
-              setIsPlaying(false);
-              setCurrentStepIndex(-1);
-            }}
-            onJumpToEnd={() => {
-              setIsPlaying(false);
-              setCurrentStepIndex(Math.max(0, totalSteps - 1));
-            }}
-            onScrub={(idx) => {
-              setIsPlaying(false);
-              setCurrentStepIndex(idx);
-            }}
-            onSpeedChange={setSpeedMultiplier}
-            onJumpToStep={handleJumpToStep}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <SiteHeader
+            viewFilter={viewFilter}
+            onViewFilterChange={setViewFilter}
+            onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           />
 
-          {lruResult && mruResult && displayedLruStats && displayedMruStats ? (
-            <>
-              {/* 2. Centerpiece Visual Memory Transfer Stage & Live Cache State */}
-              <MemoryTransferStage
-                lruResult={lruResult}
-                mruResult={mruResult}
-                activeStepIndex={displayIndex}
-                viewFilter={viewFilter}
-                config={effectiveConfig}
-                isAnimatedMode={executionMode === 'animated'}
-                showLookupAnimation={showLookupAnimation}
-                speedMultiplier={speedMultiplier}
-              />
+          <main className="flex w-full flex-1 flex-col divide-y divide-border">
+            {/* 1. Playback & Sequence Control Strip */}
+            <SequencePlaybackBar
+              sequenceText={sequenceText}
+              sequenceError={sequenceValidation.error}
+              sequence={sequenceValidation.sequence}
+              isAnimatedMode={executionMode === 'animated'}
+              totalSteps={totalSteps}
+              currentStepIndex={safeStepIndex}
+              subStepIndex={safeSubStepIndex}
+              maxSubSteps={maxSubSteps}
+              microStepLabel={currentMicroStepLabel}
+              isPlaying={isPlaying}
+              speedMultiplier={speedMultiplier}
+              lruStep={activeLruStep}
+              lruResult={lruResult}
+              mruResult={mruResult}
+              onSequenceTextChange={handleSequenceTextChange}
+              onPlayPause={handlePlayPause}
+              onMicroStepBack={handleMicroStepBack}
+              onMicroStepForward={handleMicroStepForward}
+              onAccessStepBack={handleAccessStepBack}
+              onAccessStepForward={handleAccessStepForward}
+              onReset={() => {
+                setPlayMode('paused');
+                setCurrentStepIndex(-1);
+                setSubStepIndex(0);
+              }}
+              onJumpToEnd={() => {
+                const lastIdx = Math.max(0, totalSteps - 1);
+                const lastCount = getVisibleMicroStepCount(
+                  lruResult?.steps[lastIdx] ?? null,
+                  mruResult?.steps[lastIdx] ?? null,
+                  viewFilter,
+                  effectiveConfig,
+                  showLookupAnimation
+                );
+                setPlayMode('paused');
+                setCurrentStepIndex(lastIdx);
+                setSubStepIndex(Math.max(0, lastCount - 1));
+              }}
+              onScrub={(idx) => {
+                setPlayMode('paused');
+                if (idx < 0) {
+                  setCurrentStepIndex(-1);
+                  setSubStepIndex(0);
+                } else {
+                  const count = getVisibleMicroStepCount(
+                    lruResult?.steps[idx] ?? null,
+                    mruResult?.steps[idx] ?? null,
+                    viewFilter,
+                    effectiveConfig,
+                    showLookupAnimation
+                  );
+                  setCurrentStepIndex(idx);
+                  setSubStepIndex(Math.max(0, count - 1));
+                }
+              }}
+              onSpeedChange={setSpeedMultiplier}
+              onJumpToStep={handleJumpToStep}
+            />
 
-              {/* 3. Balanced 2-Column Analytical Deck: 7-Metric Stats + Always-Visible Trace Log */}
-              <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-                <div className="xl:col-span-5">
-                  <ComparisonMetrics
-                    lruStats={displayedLruStats}
-                    mruStats={displayedMruStats}
-                    config={effectiveConfig}
-                    viewFilter={viewFilter}
-                    isLivePartial={executionMode === 'animated' && displayIndex < totalSteps - 1}
-                    activeStepNumber={displayIndex + 1}
-                    totalSteps={totalSteps}
-                  />
+            {lruResult && mruResult && displayedLruStats && displayedMruStats ? (
+              <>
+                {/* 2. Hero Visual Memory Transfer Stage & Live Cache State */}
+                <MemoryTransferStage
+                  lruResult={lruResult}
+                  mruResult={mruResult}
+                  activeStepIndex={displayIndex}
+                  subStepIndex={safeSubStepIndex}
+                  viewFilter={viewFilter}
+                  config={effectiveConfig}
+                  isAnimatedMode={executionMode === 'animated'}
+                  showLookupAnimation={showLookupAnimation}
+                  speedMultiplier={speedMultiplier}
+                />
+
+                {/* 3. Split Analytical Bench: 7-Metric Stats | Live Trace Log */}
+                <div className="grid grid-cols-1 divide-y divide-border xl:grid-cols-12 xl:divide-x xl:divide-y-0">
+                  <div className="xl:col-span-5">
+                    <ComparisonMetrics
+                      lruStats={displayedLruStats}
+                      mruStats={displayedMruStats}
+                      config={effectiveConfig}
+                      viewFilter={viewFilter}
+                      isLivePartial={executionMode === 'animated' && displayIndex < totalSteps - 1}
+                      activeStepNumber={displayIndex + 1}
+                      totalSteps={totalSteps}
+                    />
+                  </div>
+                  <div className="xl:col-span-7">
+                    <TraceLogPanel
+                      lruResult={lruResult}
+                      mruResult={mruResult}
+                      viewFilter={viewFilter}
+                      isAnimatedMode={executionMode === 'animated'}
+                      activeStepIndex={displayIndex}
+                      onSelectStep={handleJumpToStep}
+                    />
+                  </div>
                 </div>
-                <div className="xl:col-span-7">
-                  <TraceLogPanel
-                    lruResult={lruResult}
-                    mruResult={mruResult}
-                    viewFilter={viewFilter}
-                    isAnimatedMode={executionMode === 'animated'}
-                    activeStepIndex={displayIndex}
-                    onSelectStep={handleJumpToStep}
-                  />
-                </div>
-              </div>
-            </>
-          ) : (
-            <Card>
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                Fix the sequence input above or choose a test case preset from the sidebar to run the simulation.
-              </CardContent>
-            </Card>
-          )}
-        </main>
+              </>
+            ) : (
+              <Card>
+                <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                  Fix the sequence input above or choose a test sequence from the sidebar to run the simulation.
+                </CardContent>
+              </Card>
+            )}
+          </main>
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

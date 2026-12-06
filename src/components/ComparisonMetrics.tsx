@@ -82,7 +82,7 @@ export function ComparisonMetrics({
   const mruAmatTex = buildAmatTex('MRU', mruStats);
 
   const rows: {
-    index: number;
+    key: string;
     label: string;
     lruValue: string;
     mruValue: string;
@@ -90,7 +90,7 @@ export function ComparisonMetrics({
     better: 'mru' | 'lru' | 'neutral';
   }[] = [
     {
-      index: 1,
+      key: 'accesses',
       label: 'Total memory access count',
       lruValue: `${lruStats.totalAccesses}`,
       mruValue: `${mruStats.totalAccesses}`,
@@ -98,7 +98,7 @@ export function ComparisonMetrics({
       better: 'neutral',
     },
     {
-      index: 2,
+      key: 'hits',
       label: 'Cache hit count',
       lruValue: `${lruStats.hitCount}`,
       mruValue: `${mruStats.hitCount}`,
@@ -114,7 +114,7 @@ export function ComparisonMetrics({
             : 'neutral',
     },
     {
-      index: 3,
+      key: 'misses',
       label: 'Cache miss count',
       lruValue: `${lruStats.missCount}`,
       mruValue: `${mruStats.missCount}`,
@@ -130,7 +130,7 @@ export function ComparisonMetrics({
             : 'neutral',
     },
     {
-      index: 4,
+      key: 'hit-rate',
       label: 'Cache hit rate',
       lruValue: `${lruStats.hitRate.toFixed(2)}%`,
       mruValue: `${mruStats.hitRate.toFixed(2)}%`,
@@ -138,7 +138,7 @@ export function ComparisonMetrics({
       better: hitRateDiff > 0.005 ? 'mru' : hitRateDiff < -0.005 ? 'lru' : 'neutral',
     },
     {
-      index: 5,
+      key: 'miss-rate',
       label: 'Cache miss rate',
       lruValue: `${lruStats.missRate.toFixed(2)}%`,
       mruValue: `${mruStats.missRate.toFixed(2)}%`,
@@ -151,7 +151,7 @@ export function ComparisonMetrics({
             : 'neutral',
     },
     {
-      index: 6,
+      key: 'amat',
       label: 'Average Memory Access Time (AMAT)',
       lruValue: `${lruStats.amat.toFixed(2)} ns`,
       mruValue: `${mruStats.amat.toFixed(2)} ns`,
@@ -159,7 +159,7 @@ export function ComparisonMetrics({
       better: amatDiff < -0.005 ? 'mru' : amatDiff > 0.005 ? 'lru' : 'neutral',
     },
     {
-      index: 7,
+      key: 'total-time',
       label: 'Total memory access time',
       lruValue: `${lruStats.totalAccessTime.toFixed(2)} ns`,
       mruValue: `${mruStats.totalAccessTime.toFixed(2)} ns`,
@@ -169,18 +169,18 @@ export function ComparisonMetrics({
   ];
 
   return (
-    <Card>
+    <Card className="h-full">
       <Collapsible open={formulasOpen} onOpenChange={setFormulasOpen}>
-        <CardHeader className="border-b pb-3">
+        <CardHeader className="border-b border-border">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle>Statistical Outputs</CardTitle>
               <CardDescription className="mt-1">
                 {activeStepNumber === 0
-                  ? `Initial empty cache · press Play or Step Forward to begin`
+                  ? 'Empty cache, press Play or step forward to begin'
                   : isLivePartial
                     ? `Cumulative metrics through step ${activeStepNumber} of ${totalSteps}`
-                    : `Complete 7-metric summary across all ${totalSteps} memory accesses`}
+                    : `Complete summary across all ${totalSteps} memory accesses`}
               </CardDescription>
             </div>
 
@@ -188,15 +188,15 @@ export function ComparisonMetrics({
               {viewFilter === 'both' && (
                 <Badge variant="outline" className="font-mono text-[11px]">
                   {isTie
-                    ? 'Tie'
+                    ? 'Tied'
                     : hitRateDiff > 0
-                      ? 'MRU Lower AMAT'
-                      : 'LRU Lower AMAT'}
+                      ? 'MRU lower AMAT'
+                      : 'LRU lower AMAT'}
                 </Badge>
               )}
               <CollapsibleTrigger asChild>
                 <Button variant="outline" size="xs">
-                  {formulasOpen ? 'Hide Formulas' : 'Show Formulas'}
+                  {formulasOpen ? 'Hide formulas' : 'Show formulas'}
                   {formulasOpen ? (
                     <ChevronUp className="size-3.5" />
                   ) : (
@@ -208,12 +208,11 @@ export function ComparisonMetrics({
           </div>
 
           <CollapsibleContent>
-            <div className="mt-3 space-y-3 rounded-lg border bg-muted/25 p-4 text-xs">
-              {/* Base Timing & Rate Equations */}
+            <div className="mt-3 space-y-3 rounded-[4px] border border-border bg-card p-3.5 text-xs">
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                <div className="space-y-1.5 rounded-md border bg-background/70 p-3">
+                <div className="space-y-1.5 rounded-[3px] border border-border bg-background p-3">
                   <div className="text-[11px] font-medium text-muted-foreground">
-                    Hit Time &amp; Miss Penalty
+                    Hit time and miss penalty
                   </div>
                   <MathTex
                     display
@@ -223,9 +222,9 @@ export function ComparisonMetrics({
                   <MathTex display tex={missPenaltyTex} className="text-foreground" />
                 </div>
 
-                <div className="space-y-1.5 rounded-md border bg-background/70 p-3">
+                <div className="space-y-1.5 rounded-[3px] border border-border bg-background p-3">
                   <div className="text-[11px] font-medium text-muted-foreground">
-                    AMAT &amp; Total Memory Access Time Formulas
+                    AMAT and total access time
                   </div>
                   <MathTex
                     display
@@ -240,7 +239,6 @@ export function ComparisonMetrics({
                 </div>
               </div>
 
-              {/* Live Substituted Calculations */}
               <div
                 className={cn(
                   'grid grid-cols-1 gap-3',
@@ -248,9 +246,9 @@ export function ComparisonMetrics({
                 )}
               >
                 {(viewFilter === 'both' || viewFilter === 'lru') && (
-                  <div className="space-y-1 rounded-md border bg-background/70 p-3">
+                  <div className="space-y-1 rounded-[3px] border border-border bg-background p-3">
                     <div className="text-[11px] font-medium text-muted-foreground">
-                      FA + LRU Live Calculation
+                      FA + LRU live calculation
                     </div>
                     <MathTex display tex={lruTotalTex} className="text-foreground" />
                     <MathTex display tex={lruAmatTex} className="text-foreground" />
@@ -258,9 +256,9 @@ export function ComparisonMetrics({
                 )}
 
                 {(viewFilter === 'both' || viewFilter === 'mru') && (
-                  <div className="space-y-1 rounded-md border bg-background/70 p-3">
+                  <div className="space-y-1 rounded-[3px] border border-border bg-background p-3">
                     <div className="text-[11px] font-medium text-muted-foreground">
-                      FA + MRU Live Calculation
+                      FA + MRU live calculation
                     </div>
                     <MathTex display tex={mruTotalTex} className="text-foreground" />
                     <MathTex display tex={mruAmatTex} className="text-foreground" />
@@ -272,53 +270,58 @@ export function ComparisonMetrics({
         </CardHeader>
 
         <CardContent className="p-0">
-          {/* Hit-Rate Bar Comparison Strip */}
+          {/* Hit-Rate Comparison Strip (GPU-composited scaleX bars) */}
           <div
             className={cn(
-              'grid grid-cols-1 gap-4 border-b px-5 py-4',
+              'grid grid-cols-1 gap-4 border-b border-border px-5 py-4 lg:px-6',
               viewFilter === 'both' && 'md:grid-cols-2'
             )}
           >
             {(viewFilter === 'both' || viewFilter === 'lru') && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium">FA + LRU</span>
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between text-xs">
+                  <span className="font-semibold">FA + LRU</span>
                   <span className="font-mono text-muted-foreground tabular-nums">
-                    {lruStats.hitRate.toFixed(2)}% hit · {lruStats.missRate.toFixed(2)}% miss
+                    <strong className="font-medium text-foreground">
+                      {lruStats.hitRate.toFixed(2)}%
+                    </strong>{' '}
+                    hit / {lruStats.missRate.toFixed(2)}% miss
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                <div className="h-1.5 w-full overflow-hidden rounded-[2px] bg-secondary">
                   <div
-                    className="h-full bg-emerald-500 transition-all duration-300"
-                    style={{ width: `${lruStats.hitRate}%` }}
+                    className="h-full w-full origin-left bg-foreground transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                    style={{ transform: `scaleX(${lruStats.hitRate / 100})` }}
                   />
                 </div>
               </div>
             )}
 
             {(viewFilter === 'both' || viewFilter === 'mru') && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium">FA + MRU</span>
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between text-xs">
+                  <span className="font-semibold">FA + MRU</span>
                   <span className="font-mono text-muted-foreground tabular-nums">
-                    {mruStats.hitRate.toFixed(2)}% hit · {mruStats.missRate.toFixed(2)}% miss
+                    <strong className="font-medium text-foreground">
+                      {mruStats.hitRate.toFixed(2)}%
+                    </strong>{' '}
+                    hit / {mruStats.missRate.toFixed(2)}% miss
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                <div className="h-1.5 w-full overflow-hidden rounded-[2px] bg-secondary">
                   <div
-                    className="h-full bg-emerald-500 transition-all duration-300"
-                    style={{ width: `${mruStats.hitRate}%` }}
+                    className="h-full w-full origin-left bg-foreground transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                    style={{ transform: `scaleX(${mruStats.hitRate / 100})` }}
                   />
                 </div>
               </div>
             )}
           </div>
 
-          {/* 7-Metric Table */}
+          {/* 7-Metric Comparison Table */}
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-10">#</TableHead>
                 <TableHead>Metric</TableHead>
                 {(viewFilter === 'both' || viewFilter === 'lru') && (
                   <TableHead className="text-right">FA + LRU</TableHead>
@@ -327,24 +330,25 @@ export function ComparisonMetrics({
                   <TableHead className="text-right">FA + MRU</TableHead>
                 )}
                 {viewFilter === 'both' && (
-                  <TableHead className="text-right">MRU vs. LRU</TableHead>
+                  <TableHead className="text-right">Delta</TableHead>
                 )}
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((row) => (
-                <TableRow key={row.index}>
-                  <TableCell className="font-mono text-muted-foreground">
-                    {row.index}
+                <TableRow key={row.key}>
+                  <TableCell className="font-medium text-foreground">
+                    {row.label}
                   </TableCell>
-                  <TableCell className="font-medium">{row.label}</TableCell>
                   {(viewFilter === 'both' || viewFilter === 'lru') && (
                     <TableCell
                       className={cn(
                         'text-right font-mono tabular-nums',
                         !isTie && row.better === 'lru'
-                          ? 'font-semibold text-emerald-400'
-                          : 'text-foreground'
+                          ? 'font-semibold text-foreground underline decoration-foreground/40 underline-offset-4'
+                          : !isTie && row.better === 'mru'
+                            ? 'text-muted-foreground'
+                            : 'text-foreground'
                       )}
                     >
                       {row.lruValue}
@@ -355,8 +359,10 @@ export function ComparisonMetrics({
                       className={cn(
                         'text-right font-mono tabular-nums',
                         !isTie && row.better === 'mru'
-                          ? 'font-semibold text-emerald-400'
-                          : 'text-foreground'
+                          ? 'font-semibold text-foreground underline decoration-foreground/40 underline-offset-4'
+                          : !isTie && row.better === 'lru'
+                            ? 'text-muted-foreground'
+                            : 'text-foreground'
                       )}
                     >
                       {row.mruValue}

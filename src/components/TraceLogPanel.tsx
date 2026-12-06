@@ -106,8 +106,8 @@ export function TraceLogPanel({
     );
 
     return (
-      <div className="flex flex-col overflow-hidden rounded-lg border bg-background">
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+      <div className="flex flex-col overflow-hidden rounded-[4px] border border-border bg-black">
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold">FA + {result.policy}</span>
             <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
@@ -130,7 +130,7 @@ export function TraceLogPanel({
             </Button>
             <Button variant="ghost" size="xs" onClick={() => handleDownload(result)}>
               <Download className="size-3" />
-              .txt
+              Export .txt
             </Button>
           </div>
         </div>
@@ -139,7 +139,7 @@ export function TraceLogPanel({
           ref={containerRef}
           className={cn(
             'relative overflow-auto p-1.5 font-mono text-[11px] tabular-nums',
-            viewFilter === 'both' ? 'h-40' : 'h-72'
+            viewFilter === 'both' ? 'h-44' : 'h-80'
           )}
         >
           {filteredSteps.length === 0 ? (
@@ -162,12 +162,12 @@ export function TraceLogPanel({
                     type="button"
                     onClick={() => onSelectStep(idx)}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded px-2 py-1 text-left transition-colors cursor-pointer',
+                      'flex w-full cursor-pointer items-center gap-2.5 rounded-[2px] border-l-2 px-2 py-1 text-left transition-colors duration-100',
                       isActive
-                        ? 'bg-accent text-accent-foreground'
+                        ? 'border-foreground bg-accent text-foreground'
                         : isFuture
-                          ? 'text-muted-foreground/50 hover:bg-muted/40 hover:text-muted-foreground'
-                          : 'text-foreground/90 hover:bg-muted/50'
+                          ? 'border-transparent text-muted-foreground/45 hover:bg-card hover:text-muted-foreground'
+                          : 'border-transparent text-foreground/90 hover:bg-card'
                     )}
                   >
                     <span className="w-7 shrink-0 text-muted-foreground">
@@ -182,7 +182,7 @@ export function TraceLogPanel({
                         isHit ? 'text-emerald-400' : 'text-red-400'
                       )}
                     >
-                      {isHit ? 'HIT' : 'MISS'}
+                      {isHit ? 'Hit' : 'Miss'}
                     </span>
                     <span
                       className={cn(
@@ -214,13 +214,13 @@ export function TraceLogPanel({
   };
 
   return (
-    <Card>
-      <CardHeader className="border-b pb-3">
+    <Card className="h-full">
+      <CardHeader className="border-b border-border">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle>Cache Memory Trace Log</CardTitle>
             <CardDescription className="mt-1">
-              Full step-by-step text log · click any entry to jump to that step
+              Step-by-step access log, click any entry to jump to that step
             </CardDescription>
           </div>
 

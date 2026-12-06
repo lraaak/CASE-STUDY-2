@@ -15,7 +15,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        'border-input data-[placeholder]:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50 flex h-8 w-full items-center justify-between gap-2 rounded-md border bg-transparent px-2.5 py-1 text-xs whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+        'flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] border border-border bg-background px-2.5 py-1 text-xs whitespace-nowrap transition-[color,border-color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-none hover:border-foreground/40 focus-visible:border-foreground focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground',
         className
       )}
       {...props}
@@ -39,7 +39,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(
-          'bg-popover text-popover-foreground relative z-50 max-h-64 min-w-[8rem] overflow-x-hidden overflow-y-auto rounded-md border shadow-md',
+          'animate-popover-in relative z-50 max-h-64 min-w-[8rem] origin-top overflow-x-hidden overflow-y-auto rounded-[4px] border border-border bg-popover text-popover-foreground shadow-lg shadow-black/60',
           position === 'popper' && 'translate-y-1',
           className
         )}
@@ -69,7 +69,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        'focus:bg-accent focus:text-accent-foreground relative flex w-full cursor-pointer items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-xs outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex w-full cursor-pointer items-center gap-2 rounded-[3px] py-1.5 pr-8 pl-2 text-xs outline-hidden select-none transition-colors duration-100 focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className
       )}
       {...props}

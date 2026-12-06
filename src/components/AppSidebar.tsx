@@ -1,16 +1,4 @@
-import {
-  Cpu,
-  ListOrdered,
-  Repeat,
-  Shuffle,
-  Edit3,
-  RefreshCw,
-  AlertCircle,
-  Play,
-  Camera,
-  Search,
-  X,
-} from 'lucide-react';
+import { RefreshCw, AlertCircle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -96,16 +84,15 @@ export function AppSidebar({
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand Header */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Cpu className="size-4" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-semibold tracking-tight">Machine 6</div>
-            <div className="text-[11px] text-muted-foreground">CSARCH2 · FA Cache</div>
-          </div>
+      {/* Instrument Nameplate */}
+      <div className="flex h-13 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
+        <div className="flex items-baseline gap-2">
+          <span className="text-sm font-bold tracking-[-0.025em] text-foreground">
+            Machine 6
+          </span>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            CSARCH2
+          </span>
         </div>
         <Button
           variant="ghost"
@@ -120,10 +107,10 @@ export function AppSidebar({
 
       {/* Scrollable Controls Body */}
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        {/* Execution Mode */}
+        {/* Execution Mode & Lookup Animation Toggle */}
         <div className="space-y-2.5">
-          <div className="text-[11px] font-medium text-muted-foreground">
-            Execution Mode
+          <div className="text-xs font-medium text-muted-foreground">
+            Execution mode
           </div>
           <Tabs
             value={executionMode}
@@ -131,36 +118,28 @@ export function AppSidebar({
             className="w-full"
           >
             <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="animated">
-                <Play className="size-3" />
-                Animated
-              </TabsTrigger>
-              <TabsTrigger value="final">
-                <Camera className="size-3" />
-                Snapshot
-              </TabsTrigger>
+              <TabsTrigger value="animated">Animated</TabsTrigger>
+              <TabsTrigger value="final">Snapshot</TabsTrigger>
             </TabsList>
           </Tabs>
 
-          {/* Hit / Miss Lookup Animation Toggle */}
           <div
             className={cn(
-              'flex items-center justify-between gap-2.5 rounded-md border border-sidebar-border/80 bg-sidebar-accent/35 px-2.5 py-2 transition-opacity',
-              executionMode === 'final' && 'opacity-55'
+              'flex items-center justify-between gap-3 rounded-[4px] border border-sidebar-border bg-background/60 px-3 py-2.5 transition-opacity duration-150',
+              executionMode === 'final' && 'opacity-50'
             )}
           >
             <div className="min-w-0 space-y-0.5">
               <Label
                 htmlFor="lookup-animation-toggle"
-                className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sidebar-foreground"
+                className="block cursor-pointer text-xs font-medium text-sidebar-foreground"
               >
-                <Search className="size-3 shrink-0 text-sky-400" />
-                <span className="truncate">Hit/Miss Lookup</span>
+                Hit/Miss lookup
               </Label>
-              <p className="text-[10px] leading-tight text-muted-foreground">
+              <p className="text-[11px] leading-tight text-muted-foreground">
                 {executionMode === 'final'
-                  ? 'Applies in Animated mode'
-                  : 'Animate CPU searching cache'}
+                  ? 'Active in Animated mode'
+                  : 'Show CPU searching cache'}
               </p>
             </div>
             <Switch
@@ -175,17 +154,17 @@ export function AppSidebar({
         <Separator />
 
         {/* Test Cases Nav */}
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Test Cases
+            <span className="text-xs font-medium text-muted-foreground">
+              Test sequences
             </span>
             {activeTestCase === 'random' && (
               <Button
                 variant="ghost"
                 size="xs"
                 onClick={() => onSelectPreset('random')}
-                className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                className="h-6 px-1.5 text-[11px]"
               >
                 <RefreshCw className="size-3" />
                 Regenerate
@@ -193,21 +172,18 @@ export function AppSidebar({
             )}
           </div>
 
-          <nav className="space-y-1">
+          <nav className="space-y-0.5">
             <button
               type="button"
               onClick={() => onSelectPreset('sequential')}
               className={cn(
-                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                'flex w-full cursor-pointer items-center justify-between rounded-[3px] border-l-2 px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                 activeTestCase === 'sequential'
-                  ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                  : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                  ? 'border-foreground bg-sidebar-accent text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
               )}
             >
-              <span className="flex items-center gap-2">
-                <ListOrdered className="size-3.5" />
-                A. Sequential
-              </span>
+              <span>A. Sequential</span>
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {4 * effectiveCacheBlocks}
               </span>
@@ -217,16 +193,13 @@ export function AppSidebar({
               type="button"
               onClick={() => onSelectPreset('mid-repeat')}
               className={cn(
-                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                'flex w-full cursor-pointer items-center justify-between rounded-[3px] border-l-2 px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                 activeTestCase === 'mid-repeat'
-                  ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                  : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                  ? 'border-foreground bg-sidebar-accent text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
               )}
             >
-              <span className="flex items-center gap-2">
-                <Repeat className="size-3.5" />
-                B. Mid-Repeat
-              </span>
+              <span>B. Mid-repeat</span>
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {10 * effectiveCacheBlocks}
               </span>
@@ -236,27 +209,21 @@ export function AppSidebar({
               type="button"
               onClick={() => onSelectPreset('random')}
               className={cn(
-                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                'flex w-full cursor-pointer items-center justify-between rounded-[3px] border-l-2 px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
                 activeTestCase === 'random'
-                  ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                  : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                  ? 'border-foreground bg-sidebar-accent text-foreground'
+                  : 'border-transparent text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
               )}
             >
-              <span className="flex items-center gap-2">
-                <Shuffle className="size-3.5" />
-                C. Random
-              </span>
+              <span>C. Random</span>
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 64
               </span>
             </button>
 
             {activeTestCase === 'custom' && (
-              <div className="flex items-center justify-between rounded-md bg-sidebar-accent px-2.5 py-1.5 text-xs font-medium text-sidebar-accent-foreground">
-                <span className="flex items-center gap-2">
-                  <Edit3 className="size-3.5" />
-                  Custom Sequence
-                </span>
+              <div className="flex items-center justify-between rounded-[3px] border-l-2 border-foreground bg-sidebar-accent px-2.5 py-1.5 text-xs font-medium text-foreground">
+                <span>Custom sequence</span>
               </div>
             )}
           </nav>
@@ -266,7 +233,7 @@ export function AppSidebar({
 
         {/* Configuration Parameters */}
         <div className="space-y-4">
-          <div className="text-[11px] font-medium text-muted-foreground">
+          <div className="text-xs font-medium text-muted-foreground">
             Parameters
           </div>
 
@@ -274,7 +241,7 @@ export function AppSidebar({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="block-size">
-                Block Size (<MathTex tex="B" /> words)
+                Block size (<MathTex tex="B" /> words)
               </Label>
               <MathTex tex="2^k \ge 2" className="text-[11px] text-muted-foreground" />
             </div>
@@ -289,22 +256,21 @@ export function AppSidebar({
               className="font-mono tabular-nums"
             />
             <div className="grid grid-cols-5 gap-1">
-              {BLOCK_PRESETS.map((p) => (
-                <Button
-                  key={p}
-                  type="button"
-                  size="xs"
-                  variant={
-                    Number(blockSizeInput) === p && !blockSizeError
-                      ? 'secondary'
-                      : 'outline'
-                  }
-                  onClick={() => onBlockSizeChange(String(p))}
-                  className="h-6 px-0 font-mono text-[11px]"
-                >
-                  {p}
-                </Button>
-              ))}
+              {BLOCK_PRESETS.map((p) => {
+                const isSelected = Number(blockSizeInput) === p && !blockSizeError;
+                return (
+                  <Button
+                    key={p}
+                    type="button"
+                    size="xs"
+                    variant={isSelected ? 'default' : 'outline'}
+                    onClick={() => onBlockSizeChange(String(p))}
+                    className="h-6 px-0 font-mono text-[11px]"
+                  >
+                    {p}
+                  </Button>
+                );
+              })}
             </div>
             {blockSizeError && (
               <p className="flex items-start gap-1 text-[11px] text-red-400">
@@ -318,7 +284,7 @@ export function AppSidebar({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="cache-blocks">
-                Cache Blocks (<MathTex tex="n" />)
+                Cache blocks (<MathTex tex="n" />)
               </Label>
               <MathTex tex="2^k \ge 4" className="text-[11px] text-muted-foreground" />
             </div>
@@ -333,22 +299,21 @@ export function AppSidebar({
               className="font-mono tabular-nums"
             />
             <div className="grid grid-cols-4 gap-1">
-              {CACHE_PRESETS.map((p) => (
-                <Button
-                  key={p}
-                  type="button"
-                  size="xs"
-                  variant={
-                    Number(cacheBlocksInput) === p && !cacheBlocksError
-                      ? 'secondary'
-                      : 'outline'
-                  }
-                  onClick={() => onCacheBlocksChange(String(p))}
-                  className="h-6 px-0 font-mono text-[11px]"
-                >
-                  {p}
-                </Button>
-              ))}
+              {CACHE_PRESETS.map((p) => {
+                const isSelected = Number(cacheBlocksInput) === p && !cacheBlocksError;
+                return (
+                  <Button
+                    key={p}
+                    type="button"
+                    size="xs"
+                    variant={isSelected ? 'default' : 'outline'}
+                    onClick={() => onCacheBlocksChange(String(p))}
+                    className="h-6 px-0 font-mono text-[11px]"
+                  >
+                    {p}
+                  </Button>
+                );
+              })}
             </div>
             {cacheBlocksError && (
               <p className="flex items-start gap-1 text-[11px] text-red-400">
@@ -360,7 +325,7 @@ export function AppSidebar({
 
           {/* Read Policy */}
           <div className="space-y-1.5">
-            <Label htmlFor="read-policy">Read Policy</Label>
+            <Label htmlFor="read-policy">Read policy</Label>
             <Select
               value={readPolicy}
               onValueChange={(v) => onReadPolicyChange(v as ReadPolicy)}
@@ -386,7 +351,7 @@ export function AppSidebar({
 
           {/* Access Timing */}
           <div className="space-y-1.5">
-            <Label>Access Timing (ns)</Label>
+            <Label>Access timing (ns)</Label>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <span className="block text-[11px] text-muted-foreground">
@@ -428,19 +393,19 @@ export function AppSidebar({
       </div>
 
       {/* Fixed Architecture Spec Footer */}
-      <div className="shrink-0 border-t border-sidebar-border px-4 py-3 text-[11px] text-muted-foreground">
-        <div className="flex items-center justify-between py-0.5">
+      <div className="shrink-0 space-y-1 border-t border-sidebar-border px-4 py-3 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between">
           <span>Mapping</span>
-          <span className="font-mono text-foreground">Fully Associative</span>
+          <span className="font-mono text-foreground">Fully associative</span>
         </div>
-        <div className="flex items-center justify-between py-0.5">
-          <span>Main Memory</span>
+        <div className="flex items-center justify-between">
+          <span>Main memory</span>
           <span className="font-mono text-foreground tabular-nums">
             {MAIN_MEMORY_BLOCKS.toLocaleString()} blk ({totalMainMemWords.toLocaleString()}w)
           </span>
         </div>
-        <div className="flex items-center justify-between py-0.5">
-          <span>Miss Penalty</span>
+        <div className="flex items-center justify-between">
+          <span>Miss penalty</span>
           <span className="font-mono text-foreground tabular-nums">
             {missPenalty} ns
           </span>
@@ -454,7 +419,7 @@ export function AppSidebar({
       {/* Desktop Sidebar Rail */}
       <aside
         className={cn(
-          'hidden shrink-0 border-r border-sidebar-border transition-[width] duration-200 lg:block',
+          'hidden shrink-0 border-r border-sidebar-border transition-[width] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] lg:block',
           open ? 'w-68' : 'w-0 overflow-hidden border-r-0'
         )}
       >
@@ -465,10 +430,10 @@ export function AppSidebar({
       {open && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/75 backdrop-blur-[2px]"
             onClick={onCloseMobile}
           />
-          <aside className="relative z-10 h-full w-72 border-r border-sidebar-border shadow-xl">
+          <aside className="relative z-10 h-full w-72 border-r border-sidebar-border">
             {sidebarContent}
           </aside>
         </div>
